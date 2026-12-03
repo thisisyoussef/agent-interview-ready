@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Scopeleaf | Client pitch</title>
+  <style>
+    :root { background: #f0e9fa; }
+    body { min-height: 100vh; min-height: 100svh; box-sizing: border-box; margin: 0; padding: clamp(12px, 3vw, 36px); display: grid; place-items: center; }
+    main { width: min(100%, 1120px); min-width: 0; }
+    #scopeleaf-pitch .pitch-glyph { display: inline-grid; place-items: center; line-height: 1; font-weight: 700; }
+    @media (min-width: 900px) { #scopeleaf-pitch .pitch-stage { min-height: 550px; } }
+  </style>
+<style>
+  #scopeleaf-pitch {
+    color-scheme: light;
+    --ink: #241938;
+    --muted-ink: #5e536e;
+    --violet: #58328a;
+    --deep: #43256d;
+    --lavender: #f0e9fa;
+    --bright: #cbb0ff;
+    --paper: #fff;
+    --canvas: #faf7fd;
+    --line: #e2daeb;
+    --reveal: cubic-bezier(.2,.75,.25,1);
+    color: var(--ink);
+    background: radial-gradient(ellipse at 96% 14%, #efe6f8 0, transparent 63%), var(--canvas);
+    font: 16px/1.48 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    border: 1px solid var(--line);
+    border-radius: 24px;
+    overflow: hidden;
+    display: grid;
+  }
+  #scopeleaf-pitch *, #scopeleaf-pitch *::before, #scopeleaf-pitch *::after { box-sizing: border-box; }
+  #scopeleaf-pitch [hidden] { display: none !important; }
+  #scopeleaf-pitch button, #scopeleaf-pitch a { font: inherit; }
+  #scopeleaf-pitch button { cursor: pointer; }
+  #scopeleaf-pitch :focus-visible { outline: 2px solid var(--violet); outline-offset: 4px; }
+  #scopeleaf-pitch .pitch-stage { padding: clamp(20px, 4.5vw, 50px); min-height: 495px; }
+  #scopeleaf-pitch .pitch-brand { display: flex; align-items: center; gap: 10px; color: var(--deep); font-weight: 700; letter-spacing: -.035em; }
+  #scopeleaf-pitch .pitch-brand img { width: 32px; height: 32px; display: block; }
+  #scopeleaf-pitch .pitch-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); align-items: center; gap: clamp(25px, 5vw, 60px); margin-top: clamp(26px, 4.2vw, 47px); }
+  #scopeleaf-pitch .pitch-kicker { margin: 0 0 10px; color: var(--violet); font-size: 11px; line-height: 1.4; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; }
+  #scopeleaf-pitch .pitch-title { margin: 0; color: var(--ink); font: 400 clamp(34px, 5.5vw, 61px)/.99 Georgia, serif; letter-spacing: -.065em; text-wrap: balance; }
+  #scopeleaf-pitch .pitch-title em { color: var(--violet); font-weight: inherit; }
+  #scopeleaf-pitch .pitch-copy { margin: 20px 0 0; max-width: 36ch; color: var(--muted-ink); font-size: clamp(15px, 1.7vw, 17px); text-wrap: pretty; }
+  #scopeleaf-pitch .pitch-example { margin: 22px 0 0; padding: 0; min-width: 0; border: 0; }
+  #scopeleaf-pitch .pitch-example legend { margin: 0 0 8px; padding: 0; color: var(--muted-ink); font-size: 13px; }
+  #scopeleaf-pitch .pitch-options { display: flex; flex-wrap: wrap; gap: 7px; }
+  #scopeleaf-pitch .pitch-chip { border: 1px solid var(--line); border-radius: 100px; padding: 7px 11px; background: var(--paper); color: var(--deep); font-size: 12px; transition: background .24s, color .24s, border-color .24s, transform .24s var(--reveal); }
+  #scopeleaf-pitch .pitch-chip[aria-pressed="true"] { background: var(--deep); border-color: var(--deep); color: var(--paper); }
+  #scopeleaf-pitch .pitch-chip:active { transform: scale(.96); }
+  #scopeleaf-pitch .pitch-document { position: relative; isolation: isolate; }
+  #scopeleaf-pitch .pitch-document::before { content: ""; position: absolute; z-index: -1; inset: 4px 5px -3px 12px; transform: rotate(4deg); border: 1px solid #dcc9ef; border-radius: 18px; background: linear-gradient(140deg, #f5ecff, #e9d9fa); transition: transform .55s var(--reveal); }
+  #scopeleaf-pitch .pitch-document:hover::before { transform: rotate(2deg) translateX(3px); }
+  #scopeleaf-pitch .pitch-sheet { position: relative; overflow: hidden; background: var(--paper); border: 1px solid var(--line); border-radius: 17px; padding: clamp(17px, 3vw, 29px); box-shadow: 0 22px 40px -29px #3f245b80; }
+  #scopeleaf-pitch .pitch-sheet h3 { margin: 0; color: var(--ink); font: 400 clamp(26px, 3.5vw, 37px)/1.03 Georgia, serif; letter-spacing: -.055em; overflow-wrap: anywhere; }
+  #scopeleaf-pitch .pitch-sheet-header { margin-bottom: 16px; }
+  #scopeleaf-pitch .pitch-sheet-label { display: block; margin-bottom: 8px; color: var(--violet); font-size: 11px; font-weight: 730; text-transform: uppercase; letter-spacing: .1em; }
+  #scopeleaf-pitch .pitch-rows { padding: 0; margin: 0; list-style: none; }
+  #scopeleaf-pitch .pitch-rows li { display: grid; grid-template-columns: 29px minmax(0,1fr); gap: 11px; align-items: center; padding: 11px 0; border-top: 1px solid var(--line); }
+  #scopeleaf-pitch .pitch-rows strong, #scopeleaf-pitch .pitch-rows small { display: block; }
+  #scopeleaf-pitch .pitch-rows strong { font-size: 14px; color: var(--ink); }
+  #scopeleaf-pitch .pitch-rows small { color: var(--muted-ink); font-size: 12px; }
+  #scopeleaf-pitch .pitch-icon { width: 29px; height: 29px; display: grid; place-items: center; border-radius: 8px; background: var(--lavender); color: var(--violet); }
+  #scopeleaf-pitch .pitch-icon .pitch-glyph { width: 16px; height: 16px; }
+  #scopeleaf-pitch .pitch-note { margin: 10px 0 0; color: var(--muted-ink); font-size: 11px; }
+  #scopeleaf-pitch .pitch-pilot { margin: 23px 0 0; padding: 0 0 0 12px; border-left: 2px solid var(--bright); color: var(--muted-ink); font-size: 13px; max-width: 39ch; }
+  #scopeleaf-pitch .pitch-pilot strong { display: block; color: var(--deep); }
+  #scopeleaf-pitch .pitch-date { margin: 7px 0 0; color: var(--muted-ink); font-size: 12px; }
+  #scopeleaf-pitch .pitch-source-toggle { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 9px; text-align: left; border: 1px solid #e3d6f4; border-radius: 10px; background: var(--lavender); color: var(--deep); padding: 10px 12px; font-size: 13px; font-weight: 650; transition: background .24s, border-color .24s; }
+  #scopeleaf-pitch .pitch-source-toggle:hover { background: #e9dbf9; }
+  #scopeleaf-pitch .pitch-source-toggle .pitch-glyph { width: 15px; height: 15px; flex: none; transition: transform .45s var(--reveal); }
+  #scopeleaf-pitch .pitch-source-toggle[aria-expanded="true"] .pitch-glyph { transform: rotate(180deg); }
+  #scopeleaf-pitch .pitch-source-reveal { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows .5s var(--reveal), visibility 0s .5s; }
+  #scopeleaf-pitch .pitch-source-reveal[data-open="true"] { grid-template-rows: 1fr; visibility: visible; transition-delay: 0s; }
+  #scopeleaf-pitch .pitch-source-clip { overflow: hidden; }
+  #scopeleaf-pitch .pitch-source-paper { margin-top: 9px; border-inline-start: 2px solid var(--bright); padding: 8px 10px; background: var(--canvas); opacity: 0; transform: translateY(-9px); transition: transform .5s var(--reveal), opacity .32s; }
+  #scopeleaf-pitch .pitch-source-reveal[data-open="true"] .pitch-source-paper { opacity: 1; transform: translateY(0); }
+  #scopeleaf-pitch .pitch-source-paper p { margin: 0 0 3px; font-size: 12px; color: var(--muted-ink); }
+  #scopeleaf-pitch .pitch-source-paper a { color: var(--deep); font-size: 13px; text-underline-offset: 3px; display: inline-block; margin: 2px 0; }
+  #scopeleaf-pitch .pitch-nav { padding: 11px clamp(18px, 4.5vw, 50px); display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 66px; border-top: 1px solid var(--line); background: #ffffffb8; }
+  #scopeleaf-pitch .pitch-nav button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 0; border-radius: 9px; padding: 9px 12px; background: var(--deep); color: var(--paper); font-size: 13px; font-weight: 650; transition: background .24s, transform .24s var(--reveal); }
+  #scopeleaf-pitch .pitch-nav button:hover { background: var(--violet); }
+  #scopeleaf-pitch .pitch-nav button:active { transform: scale(.97); }
+  #scopeleaf-pitch .pitch-nav button .pitch-glyph { width: 15px; height: 15px; }
+  #scopeleaf-pitch .pitch-progress { display: flex; gap: 7px; align-items: center; color: var(--muted-ink); font-size: 12px; flex-shrink: 0; }
+  #scopeleaf-pitch .pitch-progress::before { content: ""; display: block; width: 34px; height: 3px; border-radius: 5px; background: linear-gradient(to right, var(--violet) 50%, var(--line) 50%); }
+  #scopeleaf-pitch[data-page="1"] .pitch-progress::before { background: var(--violet); }
+  @media (max-width: 620px) {
+    #scopeleaf-pitch .pitch-stage { min-height: 0; }
+    #scopeleaf-pitch .pitch-grid { grid-template-columns: 1fr; }
+    #scopeleaf-pitch .pitch-document { margin-right: 5px; }
+    #scopeleaf-pitch .pitch-copy { margin-top: 13px; }
+    #scopeleaf-pitch .pitch-example, #scopeleaf-pitch .pitch-pilot { margin-top: 15px; }
+  }
+  @media (pointer: coarse) {
+    #scopeleaf-pitch button, #scopeleaf-pitch .pitch-source-paper a { min-height: 44px; }
+    #scopeleaf-pitch .pitch-source-paper a { display: inline-flex; align-items: center; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #scopeleaf-pitch *, #scopeleaf-pitch *::before, #scopeleaf-pitch *::after { transition: none !important; }
+    #scopeleaf-pitch .pitch-document::before { transform: rotate(2deg); }
+  }
+</style>
+</head>
+<body>
+<main>
+<div id="scopeleaf-pitch" data-page="0" role="region" aria-label="Scopeleaf client pitch">
+  <div class="pitch-stage">
+    <div class="pitch-brand"><img alt="" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCIgdmlld0JveD0iMCAwIDY0IDY0Ij4KICA8cmVjdCB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHJ4PSIxNyIgZmlsbD0iIzQzMjU2ZCIvPgogIDxwYXRoIGQ9Ik0xNSAyM2E1IDUgMCAwIDEgNS01aDE5TDI0IDM4aC05eiIgZmlsbD0iI2ZhZjdmZCIvPgogIDxwYXRoIGQ9Ik0xNSA0NGgxMmwxNS0yMHYxNGE4IDggMCAwIDEtOCA4SDE1eiIgZmlsbD0iI2NiYjBmZiIvPgogIDxyZWN0IHg9IjQ1IiB5PSIxNyIgd2lkdGg9IjciIGhlaWdodD0iNyIgcng9IjIiIGZpbGw9IiNjYmIwZmYiLz4KPC9zdmc+Cg==">Scopeleaf</div>
+    <section class="pitch-grid" aria-labelledby="scopeleaf-plan-title">
+      <div class="pitch-story">
+        <p class="pitch-kicker">Universal medical condition lookup</p>
+        <h2 class="pitch-title" id="scopeleaf-plan-title" tabindex="-1">Know where to focus. <em>See what’s next.</em></h2>
+        <p class="pitch-copy">Look up a medical condition. See what’s known today before committing staff or budget, and what to revisit at your next planning review.</p>
+        <fieldset class="pitch-example">
+          <legend>Try a condition</legend>
+          <div class="pitch-options">
+            <button class="pitch-chip" type="button" aria-pressed="true">Adult asthma</button>
+            <button class="pitch-chip" type="button" aria-pressed="false">Type 2 diabetes</button>
+            <button class="pitch-chip" type="button" aria-pressed="false">Migraine</button>
+          </div>
+        </fieldset>
+      </div>
+      <div class="pitch-document">
+        <div class="pitch-sheet">
+          <header class="pitch-sheet-header">
+            <span class="pitch-sheet-label">Example planning brief</span>
+            <h3 id="scopeleaf-example-title" aria-live="polite">Adult asthma</h3>
+          </header>
+          <ul class="pitch-rows">
+            <li><span class="pitch-icon"><span class="pitch-glyph" aria-hidden="true">+</span></span><div><strong>Care today</strong><small>How care is delivered</small></div></li>
+            <li><span class="pitch-icon"><span class="pitch-glyph" aria-hidden="true">◇</span></span><div><strong>Treatments in development</strong><small>What may be worth watching</small></div></li>
+            <li><span class="pitch-icon"><span class="pitch-glyph" aria-hidden="true">◎</span></span><div><strong>Organizations involved</strong><small>Who is doing the work</small></div></li>
+          </ul>
+          <p class="pitch-note">Available evidence varies by condition.</p>
+        </div>
+      </div>
+    </section>
+    <section class="pitch-grid" aria-labelledby="scopeleaf-align-title" hidden>
+      <div class="pitch-story">
+        <p class="pitch-kicker">Alder Reach Health</p>
+        <h2 class="pitch-title" id="scopeleaf-align-title" tabindex="-1">One brief. <em>One starting point.</em></h2>
+        <p class="pitch-copy">Strategy and clinical leaders work from the same dated brief. When a finding could change the plan, either team can check the source.</p>
+        <p class="pitch-pilot"><strong>Start with respiratory planning.</strong>Measure time to a reviewed brief and how many key findings reviewers can verify.</p>
+      </div>
+      <div class="pitch-document">
+        <div class="pitch-sheet">
+          <header class="pitch-sheet-header">
+            <span class="pitch-sheet-label">Example planning brief</span>
+            <h3>Adult asthma</h3>
+            <p class="pitch-date">U.S. scope · <time datetime="2026-12-03">Dec 3, 2026</time></p>
+          </header>
+          <ul class="pitch-rows">
+            <li><span class="pitch-icon"><span class="pitch-glyph" aria-hidden="true">+</span></span><div><strong>Care today</strong><small>Explore the guidance behind this section.</small></div></li>
+          </ul>
+          <button class="pitch-source-toggle" type="button" aria-expanded="false" aria-controls="scopeleaf-guideline">
+            <span>Reveal example source</span><span class="pitch-glyph" aria-hidden="true">⌄</span>
+          </button>
+          <div class="pitch-source-reveal" id="scopeleaf-guideline" data-open="false" inert>
+            <div class="pitch-source-clip">
+              <div class="pitch-source-paper">
+                <p>National Heart, Lung, and Blood Institute · 2020</p>
+                <a href="https://www.nhlbi.nih.gov/health-topics/asthma-management-guidelines-2020-updates" target="_blank" rel="noopener noreferrer">Focused Updates to the Asthma Management Guidelines ↗</a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+  <nav class="pitch-nav" aria-label="Pitch pages">
+    <span class="pitch-progress" aria-live="polite">1 / 2</span>
+    <button type="button" data-go="1"><span>See how teams review it</span><span class="pitch-glyph" aria-hidden="true">→</span></button>
+    <button type="button" data-go="0" hidden><span class="pitch-glyph" aria-hidden="true">←</span><span>Back to the lookup</span></button>
+  </nav>
+</div>
+
+<script>
+(() => {
+  const pitch = document.getElementById('scopeleaf-pitch');
+  const slides = [...pitch.querySelectorAll('.pitch-grid')];
+  const choices = [...pitch.querySelectorAll('.pitch-chip')];
+  const navigation = [...pitch.querySelectorAll('[data-go]')];
+  const progress = pitch.querySelector('.pitch-progress');
+  const condition = pitch.querySelector('#scopeleaf-example-title');
+  const source = pitch.querySelector('#scopeleaf-guideline');
+  const toggle = pitch.querySelector('.pitch-source-toggle');
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+
+  function animateIn(element, offset, duration, delay = 0) {
+    if (motion.matches) return;
+    element.getAnimations().forEach(animation => animation.cancel());
+    element.animate([
+      { opacity: 0, transform: offset },
+      { opacity: 1, transform: 'translate(0)' },
+    ], { duration, delay, fill: 'backwards', easing: 'cubic-bezier(.2,.75,.25,1)' });
+  }
+
+  function render(page, choice, sourceOpen) {
+    pitch.dataset.page = String(page);
+    slides.forEach((slide, index) => { slide.hidden = index !== page; });
+    navigation.forEach(button => { button.hidden = Number(button.dataset.go) === page; });
+    progress.textContent = String(page + 1) + ' / 2';
+    choices.forEach((button, index) => button.setAttribute('aria-pressed', String(index === choice)));
+    if (condition.textContent !== choices[choice].textContent) condition.textContent = choices[choice].textContent;
+    toggle.setAttribute('aria-expanded', String(sourceOpen));
+    toggle.querySelector('span').textContent = sourceOpen ? 'Hide example source' : 'Reveal example source';
+    source.dataset.open = String(sourceOpen);
+    source.inert = !sourceOpen;
+  }
+
+  const state = { page: 0, choice: 0, sourceOpen: false };
+
+  choices.forEach((button, index) => button.addEventListener('click', () => {
+    if (state.choice === index) return;
+    state.choice = index;
+    render(state.page, state.choice, state.sourceOpen);
+    animateIn(condition, 'translateY(9px)', 310);
+  }));
+
+  navigation.forEach(button => button.addEventListener('click', () => {
+    state.page = Number(button.dataset.go);
+    render(state.page, state.choice, state.sourceOpen);
+    const slide = slides[state.page];
+    slide.querySelector('h2').focus();
+    animateIn(slide.querySelector('.pitch-story'), 'translateY(12px)', 420);
+    animateIn(slide.querySelector('.pitch-document'), state.page ? 'translate(13px, 5px)' : 'translate(-13px, 5px)', 510, 60);
+  }));
+
+  toggle.addEventListener('click', () => {
+    state.sourceOpen = !state.sourceOpen;
+    render(state.page, state.choice, state.sourceOpen);
+  });
+})();
+</script>
+</main>
+</body>
+</html>

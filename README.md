@@ -2,6 +2,8 @@
 
 Scopeleaf gives health system strategy analysts a cited briefing on current care, treatments in development, and the organizations involved. The interview demo uses Alder Reach Health, a fictional regional health system preparing for a respiratory service-line review.
 
+[Client presentation](_deck/) · [AI chat history](ai-history/)
+
 ## Start here
 
 1. Read [AGENTS.md](AGENTS.md) for agent instructions, [PRODUCT.md](PRODUCT.md) for the briefing contract, and the [interview plan](docs/interview-plan.md) for the build sequence, slide, and demo.
@@ -68,4 +70,4 @@ Each read-only source operation can make two total calls. A transport error, tim
 
 ## Give Codex this kickoff prompt
 
-> Read AGENTS.md, PRODUCT.md, and docs/interview-plan.md. Implement and verify the first browser-to-briefing slice for U.S. adult asthma. Confirm the model, embeddings, and source paths early. Then follow the plan through the single pitch slide and live-demo rehearsal. Keep the startup commands and verified handoff current so I can direct the build and explain it during the interview.
+> Read AGENTS.md, PRODUCT.md, and docs/interview-plan.md. Implement and verify the first browser-to-briefing slice for U.S. adult asthma. Confirm the model, embeddings, and source paths early. Then follow the plan through the interactive client pitch and live-demo rehearsal. Keep the startup commands and verified handoff current so I can direct the build and explain it during the interview.
