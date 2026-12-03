@@ -65,7 +65,7 @@ P0 is required for the demo. P1 is next, P2 is later, and P3 is optional. This d
 
 #### SCREEN 5 — Coverage and recovery
 
-- Unsupported condition input shows “Guideline coverage is available for adult asthma.” Offer [Use adult asthma].
+- An unmatched condition offers [Browse supported conditions], with a coverage label for each choice. Conditions with trial-only coverage can still generate a study and organization briefing.
 - A successful search with zero matches shows “No matching trials.” Offer [Clear phase filter] when a filter is active.
 - An outage shows “The trial registry is unavailable.” Keep other supported sections readable and offer [Retry trial search]. If verified saved records are available, also show “Showing saved records from {date}.”
 

@@ -135,5 +135,5 @@ class GuidelineIndex:
         )
         entries = [Evidence.model_validate(point.payload) for point in response.points]
         if not entries:
-            raise RuntimeError("The installed asthma evidence pack is empty")
+            raise RuntimeError("The installed guideline evidence pack is empty")
         return entries

@@ -123,7 +123,7 @@ def build_workflow(index: GuidelineIndex | None, saved: Callable[[], RegistryRes
         care_note = (
             "This brief covers selected guideline topics." if care
             else "Guideline evidence is unavailable for this run." if scope.evidencePackVersion
-            else "No reviewed guideline is available for this condition and population."
+            else "This app has no curated guideline for this condition. Trial and organization evidence is shown when available."
         )
         return {"brief": Brief(
             condition=scope.condition, scope=scope, careNote=care_note,

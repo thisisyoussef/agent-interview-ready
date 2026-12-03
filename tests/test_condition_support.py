@@ -28,7 +28,17 @@ def test_catalog_resolves_aliases_and_requires_phenotype_selection(monkeypatch, 
         assert client.post("/runs", json={"conditionId": "hfpef", "condition": "Asthma"}).status_code == 422
         assert client.get("/conditions", params={"q": "What should I take for my COPD?"}).json()["status"] == "unresolved"
         assert client.get("/conditions", params={"q": "IPF"}).json()["options"][0]["coverage"] == "registry_only"
-        for name, condition_id in [("COPD", "copd"), ("adult asthma", "asthma"), ("HFpEF", "hfpef")]:
+        assert len(client.get("/conditions").json()["options"]) == len(PROFILES)
+        diabetes = client.get("/conditions", params={"q": "diabetes"}).json()
+        assert diabetes["status"] == "needs_confirmation"
+        assert {option["scope"]["conditionId"]: option["coverage"] for option in diabetes["options"]} == {
+            "type-2-diabetes": "pilot", "type-1-diabetes": "registry_only",
+        }
+        for name, condition_id in [
+            ("COPD", "copd"), ("adult asthma", "asthma"), ("HFpEF", "hfpef"),
+            ("T2DM", "type-2-diabetes"), ("CKD", "ckd"), ("A-fib", "atrial-fibrillation"),
+            ("Parkinson’s disease", "parkinsons"),
+        ]:
             run = client.post("/runs", json={"condition": name})
             assert run.status_code == 202
             claim = RunQueue(tmp_path / "runs.sqlite").claim()
@@ -101,7 +111,9 @@ def test_existing_asthma_schema_migrates_without_losing_briefs(tmp_path):
 @pytest.mark.parametrize(
     ("condition_id", "publisher_fragment", "approval_fragment"),
     [("copd", "Veterans Affairs and Defense", "ensifentrine"), ("hfpef", "Heart Failure Society", "finerenone"),
-     ("ipf", None, None)],
+     ("type-2-diabetes", "American Diabetes Association", "glycemic control"),
+     ("ckd", "Kidney Disease: Improving Global Outcomes", "at risk of progression"),
+     ("migraine", None, None), ("ipf", None, None)],
 )
 def test_worker_composes_only_condition_specific_evidence(monkeypatch, condition_id, publisher_fragment, approval_fragment):
     profile = PROFILES[condition_id]
@@ -154,3 +166,10 @@ def test_hfpef_trial_requires_preserved_ejection_fraction_in_scope():
     trial = normalize({"protocolSection": protocol}, hfpef)
     assert trial.phaseNotApplicable
     assert trial.phases == []
+
+
+def test_diabetes_registry_matching_keeps_subtypes_separate():
+    profile = PROFILES["type-2-diabetes"]
+    assert profile.matches_study("Study in type 2 diabetes", ["Type 2 Diabetes Mellitus"])
+    assert not profile.matches_study("Study in type 1 diabetes", ["Type 2 Diabetes Mellitus"])
+    assert not profile.matches_study("Study in type 2 diabetes", ["Type 1 Diabetes Mellitus"])
