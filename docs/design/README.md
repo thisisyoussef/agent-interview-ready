@@ -2,7 +2,7 @@
 
 The strategy analyst enters a condition, gets ready for a service-line meeting, and narrows the pipeline as questions arise. The clinical reviewer uses the same brief to check what a claim means, which population it covers, and what supports it. The first read should answer **What is care like today? What should we watch? Who is involved?** Every substantive takeaway gives the reader a way to inspect its evidence.
 
-This is a proposed design for the five P0 [user stories](../../USER_STORIES.md) and six [scripted screens](../../UX_SCRIPTS.md). Open the [component gallery](index.html) for working examples with fixtures. The [PRD](../../PRD.md) and [evidence contract](../../PRODUCT.md) govern product behavior. The frontend has yet to implement these designs.
+The web app uses this visual system for the five P0 [user stories](../../USER_STORIES.md) and six [scripted screens](../../UX_SCRIPTS.md). The [component gallery](index.html) records the earlier design exploration. Use the running app to review current interactions. The [PRD](../../PRD.md) and [evidence contract](../../PRODUCT.md) govern product behavior.
 
 ## Core references
 
@@ -43,6 +43,6 @@ Use the labels in the current UX scripts for implementation, including **Current
 
 ## Foundations
 
-The gallery uses a warm-white page, white surfaces, dark ink, and lavender for selected citations and primary actions. Amber marks dated or incomplete evidence and red marks an unavailable source. Each state also has its own text. Use a 4px spacing base, 14–16px body text, 12px source metadata, and a visible keyboard focus ring. The gallery CSS defines the proposed tokens. A wide layout reserves about one third of the reading area for evidence. Copy, focus and source identity hold their meaning when the layout stacks.
+The app uses a warm-white page, white surfaces, dark ink, and lavender for scope, selected citations, and primary actions. Entry and loading share the same split panel and document mark. The report header carries that mark into the dated briefing. Amber identifies saved evidence and interrupted status checks. Red identifies unavailable sources and failed runs. Each state also has its own text. The [frontend stylesheet](../../frontend/app/globals.css) owns the live tokens. The report gives evidence a side panel on wide screens and puts it above the report content on narrow screens. The trial comparison scrolls within its frame when columns cannot fit.
 
 **Review with people.** Ask an analyst to identify the three takeaways, apply Phase 3, and explain a registry-failure state. Ask a clinical reviewer to confirm one passage’s scope, verify one approval through FDA evidence, and return to the same claim. Observe where they pause or misread a date, and check the same paths at a narrow browser width. These are proposed human checks.

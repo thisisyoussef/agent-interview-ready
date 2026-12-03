@@ -1,3 +1,4 @@
+import sqlite3
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -8,9 +9,9 @@ from pydantic import ValidationError
 
 from briefing.api import app
 from briefing.burden import county_burden
-from briefing.contracts import Brief, RegistryResult, SearchArgs
+from briefing.contracts import Brief, Burden, RegistryResult, SearchArgs
 from briefing.queue import RunQueue
-from briefing.workflow import build_workflow
+from briefing.workflow import Checkpoint, build_workflow
 
 
 def test_run_endpoints_validate_scope_and_queue(monkeypatch, tmp_path):
@@ -25,6 +26,27 @@ def test_run_endpoints_validate_scope_and_queue(monkeypatch, tmp_path):
         claim = RunQueue(tmp_path / "runs.sqlite").claim()
         assert claim.id == run.json()["id"]
         assert claim.county_fips == "26163"
+        queue = RunQueue(tmp_path / "runs.sqlite")
+        assert queue.record_stage(claim, "guidelines")
+        assert client.get(run.headers["location"]).json()["stage"] == "guidelines"
+
+
+def test_replayed_submission_keeps_one_run_and_requires_same_scope(monkeypatch, tmp_path):
+    monkeypatch.setenv("BRIEFING_STATE_DIR", str(tmp_path))
+    request = {"condition": "Asthma", "countyFips": "26163", "requestId": str(uuid4())}
+    queue = RunQueue(tmp_path / "runs.sqlite")
+    with TestClient(app) as client:
+        first = client.post("/runs", json=request)
+        assert first.status_code == 202
+        claim = queue.claim()
+        assert claim.id == request["requestId"]
+        assert queue.record_stage(claim, "trial_search")
+        replay = client.post("/runs", json=request)
+        assert replay.status_code == 202
+        assert replay.headers["location"] == first.headers["location"]
+        assert replay.json()["stage"] == "trial_search"
+        assert queue.claim() is None
+        assert client.post("/runs", json={**request, "countyFips": "42101"}).status_code == 409
 
 
 def test_reclaimed_run_reuses_checkpoint_and_rejects_old_worker(monkeypatch, tmp_path):
@@ -35,13 +57,77 @@ def test_reclaimed_run_reuses_checkpoint_and_rejects_old_worker(monkeypatch, tmp
     original = queue.claim()
     assert queue.claim() is None
     assert queue.save_checkpoint(original, '{"captured":true}')
+    assert queue.record_stage(original, "validate_brief")
+    assert queue.read(run.id).stage == "validate_brief"
     now += 181
+    assert queue.read(run.id).stage is None
     recovered = queue.claim()
     assert recovered.id == run.id
     assert recovered.checkpoint == '{"captured":true}'
+    assert not queue.record_stage(original, "trial_search")
+    assert queue.read(run.id).stage is None
+    assert queue.record_stage(recovered, "validate_brief")
     assert not queue.finish(original, None)
     assert queue.finish(recovered, None)
     assert queue.read(run.id).status == "failed"
+    assert queue.read(run.id).stage is None
+
+
+def test_pre_stage_database_keeps_existing_runs(tmp_path):
+    path = tmp_path / "runs.sqlite"
+    run_id = str(uuid4())
+    with sqlite3.connect(path) as db:
+        db.execute("""
+            CREATE TABLE runs (
+                id TEXT PRIMARY KEY, created REAL NOT NULL, status TEXT NOT NULL DEFAULT 'queued',
+                attempts INTEGER NOT NULL DEFAULT 0, token TEXT, lease REAL,
+                checkpoint TEXT, brief TEXT, county_fips TEXT
+            )
+        """)
+        db.execute("INSERT INTO runs (id, created) VALUES (?, 1)", (run_id,))
+    queue = RunQueue(path)
+    assert queue.read(run_id).stage is None
+    claim = queue.claim()
+    assert claim.id == run_id
+    assert queue.record_stage(claim, "guidelines")
+    assert queue.read(run_id).stage == "guidelines"
+
+
+def test_workflow_reports_work_at_execution_boundaries_and_skips_saved_steps(monkeypatch):
+    events = []
+
+    class Index:
+        def retrieve(self):
+            assert events[-1] == "guidelines"
+            return []
+
+    def select(_profile):
+        assert events[-1] == "prepare_trial_search"
+        return SearchArgs(condition="Asthma", population="adult-inclusive"), "empty"
+
+    def search(_arguments, _profile):
+        assert events[-1] == "trial_search"
+        return RegistryResult(trials=[], retrievedAt=datetime.now(timezone.utc), mode="live")
+
+    def persist(value):
+        assert events[-1] == "community_burden"
+        checkpoints.append(Checkpoint.model_validate_json(value))
+        return True
+
+    def report(stage):
+        events.append(stage)
+        return True
+
+    checkpoints = []
+    monkeypatch.setattr("briefing.workflow.select_search", select)
+    monkeypatch.setattr("briefing.workflow.search_clinical_trials", search)
+    monkeypatch.setattr("briefing.workflow.county_burden", lambda _fips, _measure: Burden(status="no_coverage"))
+    graph = build_workflow(Index(), lambda: None, persist, "26163", record_stage=report)
+    graph.invoke({"checkpoint": None})
+    assert events == ["guidelines", "prepare_trial_search", "trial_search", "community_burden", "validate_brief"]
+    events.clear()
+    graph.invoke({"checkpoint": checkpoints[0]})
+    assert events == ["validate_brief"]
 
 
 def test_missing_guidance_is_explicit_and_other_sections_survive(monkeypatch):
@@ -56,7 +142,7 @@ def test_missing_guidance_is_explicit_and_other_sections_survive(monkeypatch):
 
     monkeypatch.setattr("briefing.workflow.search_clinical_trials", search)
     monkeypatch.setattr("briefing.workflow.select_search", lambda _profile: (
-        SearchArgs(condition="Asthma", population="adult-inclusive"), "default",
+        SearchArgs(condition="Asthma", population="adult-inclusive"), "failed",
     ))
     brief = build_workflow(MissingIndex(), lambda: None, lambda _: True).invoke({"checkpoint": None})["brief"]
     assert brief.sections.standardOfCare.status == "unavailable"

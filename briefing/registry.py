@@ -1,16 +1,16 @@
 """Bounded ClinicalTrials.gov reader and adult-condition shortlist projection."""
 
 import re
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 import httpx
 
-from briefing.contracts import Evidence, EvidenceField, RegistryResult, SearchArgs, Trial
+from briefing.contracts import Evidence, EvidenceField, Operation, OperationOutcome, RegistryResult, SearchArgs, Trial
 from briefing.conditions import PROFILES, ConditionProfile
+from briefing.source_http import EmptySourceResponse, call_source
 
 BASE = "https://clinicaltrials.gov/api/v2"
-PHASES = ("PHASE2", "PHASE3")
+PHASES: dict[str, Operation] = {"PHASE3": "phase3Search", "PHASE2": "phase2Search"}
 PAGE_SIZE = 25
 PER_PHASE = 3
 
@@ -75,55 +75,93 @@ def normalize(record: dict, profile: ConditionProfile = PROFILES["asthma"]) -> T
     )
 
 
+def select_studies(
+    response: httpx.Response, rows: dict[str, Trial], seen_interventions: set[str],
+    profile: ConditionProfile, limit: int,
+) -> tuple[dict[str, Trial], set[str], bool, int]:
+    studies = response.json()["studies"]
+    if not isinstance(studies, list):
+        raise ValueError("Invalid study list")
+    selected: dict[str, Trial] = {}
+    selected_names: set[str] = set()
+    has_eligible = False
+    for study in studies:
+        trial = normalize(study, profile)
+        if trial is None:
+            continue
+        has_eligible = True
+        name = trial.name.casefold()
+        if trial.id in rows or trial.id in selected or name in seen_interventions or name in selected_names:
+            continue
+        selected[trial.id] = trial
+        selected_names.add(name)
+        if len(selected) == limit:
+            break
+    return selected, selected_names, has_eligible, len(studies)
+
+
+def decode_version(response: httpx.Response) -> str:
+    timestamp = response.json().get("dataTimestamp")
+    if timestamp is None or (isinstance(timestamp, str) and not timestamp.strip()):
+        raise EmptySourceResponse("No registry processing timestamp")
+    if not isinstance(timestamp, str):
+        raise ValueError("Invalid registry timestamp")
+    return timestamp.strip()
+
+
 def search_clinical_trials(arguments: SearchArgs, profile: ConditionProfile = PROFILES["asthma"]) -> RegistryResult:
     if arguments.condition != profile.registry_query:
         raise ValueError("Registry arguments differ from the confirmed condition scope")
+    phases = {**PHASES, "NA": "unphasedSearch"} if profile.include_unphased else PHASES
     retrieved = datetime.now(timezone.utc)
     rows: dict[str, Trial] = {}
     seen_interventions: set[str] = set()
     registry_timestamp = None
     candidates = 0
+    outcomes: dict[Operation, OperationOutcome] = {}
     with httpx.Client(timeout=8, follow_redirects=True) as client:
-        phases = (*reversed(PHASES), "NA") if profile.include_unphased else tuple(reversed(PHASES))
-
-        def fetch_phase(phase: str) -> tuple[str, list[dict]]:
-            response = client.get(f"{BASE}/studies", params={
+        for phase, operation in phases.items():
+            params = {
                 "query.cond": arguments.condition,
                 "filter.advanced": f"AREA[StudyType]INTERVENTIONAL AND AREA[StdAge]ADULT AND AREA[Phase]{phase}",
                 "filter.overallStatus": "RECRUITING,ACTIVE_NOT_RECRUITING",
                 "sort": "LastUpdatePostDate:desc",
                 "pageSize": PAGE_SIZE,
-            })
-            response.raise_for_status()
-            studies = response.json()["studies"]
-            if not isinstance(studies, list):
-                raise ValueError("Invalid ClinicalTrials.gov studies response")
-            return phase, studies
+            }
+            try:
+                selected, selected_names, has_eligible, page_count = call_source(
+                    f"clinicaltrials.studies.{phase.lower()}",
+                    lambda: client.get(f"{BASE}/studies", params=params),
+                    lambda response: select_studies(response, rows, seen_interventions, profile,
+                                                    2 if phase == "NA" else PER_PHASE),
+                )
+            except (httpx.HTTPError, ValueError):
+                outcomes[operation] = "failed"
+                continue
 
-        with ThreadPoolExecutor(max_workers=len(phases)) as executor:
-            batches = list(executor.map(fetch_phase, phases))
+            candidates += page_count
+            outcomes[operation] = "available" if has_eligible else "empty"
+            rows.update(selected)
+            seen_interventions.update(selected_names)
 
-        for phase, studies in batches:
-            candidates += len(studies)
-            selected = 0
-            for study in studies:
-                trial = normalize(study, profile)
-                if trial is None or trial.id in rows or trial.name.casefold() in seen_interventions:
-                    continue
-                rows[trial.id] = trial
-                seen_interventions.add(trial.name.casefold())
-                selected += 1
-                if selected == (2 if phase == "NA" else PER_PHASE):
-                    break
         try:
-            response = client.get(f"{BASE}/version", timeout=3)
-            response.raise_for_status()
-            registry_timestamp = response.json().get("dataTimestamp")
+            registry_timestamp = call_source(
+                "clinicaltrials.version",
+                lambda: client.get(f"{BASE}/version", timeout=3),
+                decode_version,
+            )
+        except EmptySourceResponse:
+            outcomes["registryVersion"] = "empty"
         except (httpx.HTTPError, ValueError):
-            pass
+            outcomes["registryVersion"] = "failed"
+        else:
+            outcomes["registryVersion"] = "available"
+
+    search_failed = any(outcomes[operation] == "failed" for operation in phases.values())
     return RegistryResult(
-        trials=list(rows.values()), retrievedAt=retrieved,
-        registryProcessedAt=registry_timestamp, mode="live", candidates=candidates,
+        trials=list(rows.values()), retrievedAt=retrieved, registryProcessedAt=registry_timestamp,
+        mode=("partial" if rows else "unavailable") if search_failed else "live",
+        candidates=candidates, outcomes=outcomes,
     )
 
 

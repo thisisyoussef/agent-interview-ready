@@ -28,7 +28,7 @@ P0 is required for the demo. P1 is next, P2 is later, and P3 is optional. This d
 #### SCREEN 1 — Condition entry
 
 - The analyst sees “Condition briefing” and “Condition,” enters “Asthma,” and selects [Generate brief].
-- While the app gathers evidence, show “Gathering guidelines and trial records…” If the brief cannot load, show “The brief couldn’t load.” and [Try again].
+- Acknowledge the request immediately with a dedicated loading view showing the briefing scope. Highlight the current worker-reported milestone as it becomes available. Keep the indicator indeterminate and explain longer waits. If the connection is interrupted, restore the inputs and focus [Check briefing status] to reconnect to the same run. If the run fails, focus [Try again] to start a new run with the same inputs.
 
 #### SCREEN 2 — Adult asthma brief
 
@@ -65,9 +65,11 @@ P0 is required for the demo. P1 is next, P2 is later, and P3 is optional. This d
 
 #### SCREEN 5 — Coverage and recovery
 
-- An unmatched condition offers [Browse supported conditions], with a coverage label for each choice. Conditions with trial-only coverage can still generate a study and organization briefing.
-- A successful search with zero matches shows “No matching trials.” Offer [Clear phase filter] when a filter is active.
-- An outage shows “The trial registry is unavailable.” Keep other supported sections readable and offer [Retry trial search]. If verified saved records are available, also show “Showing saved records from {date}.”
+- An unmatched condition offers [Browse supported conditions] with a coverage label for each choice. Conditions with trial-only coverage can still generate a study and organization briefing.
+- A completed guideline search with no usable passages shows “Insufficient guideline evidence.” A failed retrieval path shows “Current care unavailable.” Research activity identifies the embedding or guideline search outcome.
+- A completed trial search with zero eligible matches shows “No matching trials.” Offer [Clear phase filter] when a filter is active. If a phase search fails and the other returns studies, show “Trial results are incomplete,” identify the failed phase, and keep the returned studies and documented organization roles visible.
+- When a phase search fails and there are no usable live studies, show “Live trial evidence is unavailable.” Keep other supported sections readable and offer [Refresh briefing]. If verified saved records are available, also show “Showing saved records from {date}.”
+- For a county without a published estimate, show “No county estimate published.” When the CDC request fails, show “County estimate unavailable.” Research activity lists the outcome of each call, including model selection and registry processing metadata.
 
 #### SCREEN 6 — Personal treatment redirect
 

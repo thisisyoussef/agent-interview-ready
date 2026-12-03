@@ -20,7 +20,7 @@ def index(monkeypatch):
         def retrieve(self):
             return guideline_pack()
 
-    monkeypatch.setattr(workflow, "select_search", lambda _profile: (ARGUMENTS, "default"))
+    monkeypatch.setattr(workflow, "select_search", lambda _profile: (ARGUMENTS, "empty"))
     return ReviewedGuidelines()
 
 

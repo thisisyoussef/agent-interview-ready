@@ -45,7 +45,9 @@ def start_run(request: RunRequest, response: Response) -> RunView:
         profile = None
     if profile is None:
         raise HTTPException(status_code=422, detail="Confirm a supported condition before generating a brief.")
-    run = queue_at(state_dir()).enqueue(request.countyFips, profile.scope)
+    run = queue_at(state_dir()).enqueue(request.countyFips, profile.scope, request_id=str(request.requestId) if request.requestId else None)
+    if run is None:
+        raise HTTPException(status_code=409, detail="This run ID already belongs to a different request.")
     response.headers["Location"] = f"/runs/{run.id}"
     return run
 

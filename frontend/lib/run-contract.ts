@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { asthmaScope, type Run } from "./briefing";
+import { asthmaScope, researchOperations, runStages, type Run } from "./briefing";
 
 export const runId = z.uuid();
 export const scopeContract = z.object({
@@ -48,12 +48,12 @@ const trial = z.object({
 });
 const sectionContract = z.object({
   standardOfCare: z.object({
-    status: z.enum(["available", "unavailable"]),
+    status: z.enum(["available", "insufficient_evidence", "unavailable"]),
     claims: z.array(claim),
     note: z.string(),
   }),
   emergingTreatments: z.object({
-    status: z.enum(["live", "no_matches", "outage", "fallback"]),
+    status: z.enum(["live", "partial", "no_matches", "outage", "fallback"]),
     scope: z.string(),
     studies: z.array(trial),
   }),
@@ -84,6 +84,7 @@ const sectionContract = z.object({
 const run = z.object({
   id: runId,
   status: z.enum(["queued", "running", "completed", "failed"]),
+  stage: z.enum(runStages).nullish(),
   brief: z.object({
     scope: scopeContract.default(asthmaScope),
     generatedAt: timestamp,
@@ -96,14 +97,14 @@ const run = z.object({
       arguments: z.object({ condition: z.string(), population: z.string() }),
       candidates: z.number(),
       registryProcessedAt: z.string().nullable(),
+      outcomes: z.partialRecord(z.enum(researchOperations), z.enum(["available", "empty", "failed", "skipped"])).optional(),
     }),
   }).nullable(),
 });
 
 export function parseRun(payload: unknown): Run {
-  const { id, status, brief } = run.parse(payload);
-  if (status !== "completed") return { id, status, brief: null };
-  if (!brief) throw new Error("Completed briefing is missing its result");
+  const { id, status, stage, brief } = run.parse(payload);
+  if (status !== "completed" || !brief) return { id, status, stage: status === "running" ? stage ?? null : null, brief: null };
 
   const { standardOfCare, emergingTreatments, organizationsInvolved, regulatoryEvidence, populationBurden } = brief.sections;
   const { evidence } = brief;
@@ -119,6 +120,7 @@ export function parseRun(payload: unknown): Run {
   return {
     id,
     status,
+    stage: null,
     brief: {
       scope: brief.scope,
       generatedAt: brief.generatedAt,
@@ -126,6 +128,7 @@ export function parseRun(payload: unknown): Run {
       care: standardOfCare.claims[0] ?? null,
       additionalCare: standardOfCare.claims.slice(1),
       careNote: standardOfCare.note,
+      careStatus: standardOfCare.status,
       approval: regulatoryEvidence,
       registry: emergingTreatments.status,
       trialScope: emergingTreatments.scope,

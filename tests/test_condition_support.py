@@ -1,6 +1,7 @@
 import json
 import sqlite3
 from datetime import date, datetime, timezone
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -43,6 +44,14 @@ def test_catalog_resolves_aliases_and_requires_phenotype_selection(monkeypatch, 
             assert run.status_code == 202
             claim = RunQueue(tmp_path / "runs.sqlite").claim()
             assert claim.scope == PROFILES[condition_id].scope
+
+        request_id = str(uuid4())
+        first = client.post("/runs", json={"requestId": request_id, "conditionId": "ckd"})
+        repeated = client.post("/runs", json={"requestId": request_id, "condition": "CKD"})
+        conflict = client.post("/runs", json={"requestId": request_id, "conditionId": "copd"})
+        assert first.status_code == repeated.status_code == 202
+        assert first.json()["id"] == repeated.json()["id"] == request_id
+        assert conflict.status_code == 409
 
 
 def test_saved_results_and_reclaimed_checkpoints_are_scoped(monkeypatch, tmp_path):
@@ -123,7 +132,7 @@ def test_worker_composes_only_condition_specific_evidence(monkeypatch, condition
             return guideline_pack(condition_id)
 
     monkeypatch.setattr(workflow, "select_search", lambda selected: (
-        SearchArgs(condition=selected.registry_query, population="adult-inclusive"), "default",
+        SearchArgs(condition=selected.registry_query, population="adult-inclusive"), "failed",
     ))
 
     def offline_registry(arguments, selected):

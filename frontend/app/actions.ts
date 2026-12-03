@@ -32,13 +32,14 @@ export async function findCondition(query: string): Promise<ConditionResolution>
   return resolutionContract.parse(await response.json());
 }
 
-export async function startBriefing(scope: ConditionScope, countyFips?: string): Promise<Run> {
+export async function startBriefing(scope: ConditionScope, requestId: string, countyFips?: string): Promise<Run> {
   const { conditionId, population, careJurisdiction, approvalJurisdiction, trialGeography } = scopeContract.parse(scope);
+  runId.parse(requestId);
   if (countyFips && !/^\d{5}$/.test(countyFips)) throw new Error("Invalid county FIPS");
   const response = await fetch(apiUrl("/runs"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ conditionId, population, careJurisdiction, approvalJurisdiction, trialGeography, countyFips: countyFips || undefined }),
+    body: JSON.stringify({ conditionId, population, careJurisdiction, approvalJurisdiction, trialGeography, requestId, countyFips: countyFips || undefined }),
     cache: "no-store",
     signal: AbortSignal.timeout(5000),
   });
