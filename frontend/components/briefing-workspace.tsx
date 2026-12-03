@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 import { ArrowRight, BookOpen, Building2, CalendarDays, ChevronDown, ChevronRight, CircleAlert, FileText, FlaskConical, Globe2, MapPin, MessageSquare, Plus, Search, ShieldCheck, Users, X } from "lucide-react";
-import { findCondition, generateAdultAsthmaBrief, readBriefing, startBriefing } from "../app/actions";
+import { generateAdultAsthmaBrief } from "../app/actions";
+import { BriefingRequestError, findCondition, readBriefing, startBriefing } from "../lib/briefing-client";
 import { asthmaScope, displayDate, displayTimestamp, isPersonalRequest, isRegistryLookup, organizationsFor, readFollowUp, researchOperations, trialPhases, type Brief, type ConditionOption, type ConditionScope, type PackProvider, type ResearchOperation, type ResearchOutcome, type Scenario } from "../lib/briefing";
 import { BriefingMark, BriefingProgress, RunAnnouncement, RunFeedback, type RunActivity, type RunProblem } from "./briefing-progress";
 import { EvidencePanel } from "./evidence-panel";
@@ -183,7 +184,7 @@ export function BriefingWorkspace({ showScenarios, hostedDemo }: { showScenarios
           let target = scope;
           if (!target) {
             const resolution = await findCondition(condition.trim());
-            if (resolution.status !== "matched") {
+            if (resolution.options.length !== 1) {
               setOptions(resolution.options);
               if (resolution.status === "unresolved") setNotice("unresolved");
               return;
@@ -223,8 +224,12 @@ export function BriefingWorkspace({ showScenarios, hostedDemo }: { showScenarios
       setBrief(result);
       if (refineExisting && status && !result.trials.some(trial => trial.status === status)) setStatus("");
       if (refineExisting) requestAnimationFrame(() => phaseSelect.current?.focus());
-    } catch {
-      setRunProblem(showScenarios ? "failed" : request.current?.accepted ? "status" : "submit");
+    } catch (error) {
+      if (error instanceof BriefingRequestError && error.status === 429) {
+        setRunProblem("capacity");
+      } else {
+        setRunProblem(showScenarios ? "failed" : request.current?.accepted ? "status" : "submit");
+      }
     } finally {
       setEstimatedSeconds(null);
       setActivity(null);
