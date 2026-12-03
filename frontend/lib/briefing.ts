@@ -23,18 +23,40 @@ export type Trial = {
   results: string;
   locations: string;
   approvalId?: string;
+  phaseNotApplicable?: boolean;
 };
 
 export type Organization = { name: string; roles: { trialId: string; role: string }[] };
 
+export type ConditionScope = {
+  conditionId: string;
+  condition: string;
+  population: "Adults 18+";
+  careJurisdiction: "US";
+  approvalJurisdiction: "US";
+  trialGeography: "international";
+  registryPolicyVersion: string;
+  evidencePackVersion: string | null;
+};
+
+export const asthmaScope: ConditionScope = {
+  conditionId: "asthma", condition: "Adult asthma", population: "Adults 18+",
+  careJurisdiction: "US", approvalJurisdiction: "US", trialGeography: "international",
+  registryPolicyVersion: "adult-asthma-1", evidencePackVersion: "nhlbi-2020-fda-1",
+};
+
+export type ConditionOption = { scope: ConditionScope; coverage: "pilot" | "registry_only"; countyBurden: boolean };
+export type ConditionResolution = { status: "matched" | "needs_confirmation" | "unresolved"; options: ConditionOption[] };
+
 export const researchOperations = [
   "queryEmbedding", "guidelineSearch", "toolSelection", "phase3Search",
-  "phase2Search", "registryVersion", "countyEstimate",
+  "phase2Search", "unphasedSearch", "registryVersion", "countyEstimate",
 ] as const;
 export type ResearchOperation = (typeof researchOperations)[number];
 export type ResearchOutcome = "available" | "empty" | "failed" | "skipped";
 
 export type Brief = {
+  scope: ConditionScope;
   generatedAt: string;
   snapshotDate: string;
   care: { text: string; citationId: string } | null;

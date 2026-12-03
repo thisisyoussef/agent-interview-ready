@@ -60,6 +60,8 @@ input::placeholder { color: #746983; }
 .entry-form .input-presets { padding-top: 6px; }
 .entry-form label, .follow-up label { font-weight: 700; }
 .input-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; }
+.quick-fill { display: grid; gap: 8px; min-inline-size: 0; border: 0; padding: 0; margin: 0; }
+.quick-fill legend { padding: 0; margin-bottom: 5px; font-size: .9rem; font-weight: 650; }
 .entry-input { position: relative; display: grid; }
 .entry-input > svg { position: absolute; top: 12px; left: 12px; color: var(--muted); pointer-events: none; }
 .entry-input > input { padding-left: 40px; height: 46px; background: var(--lavender-soft); }
@@ -324,4 +326,6 @@ td time { white-space: nowrap; }
   .button, .icon-button, .chip, .citation, select, .section-nav a { min-height: 44px; }
 }
 
+.condition-options { display: grid; gap: 8px; }
+.condition-choice { align-items: flex-start; flex-direction: column; text-align: left; }
 #research-activity { scroll-margin-top: 16px; }

@@ -8,7 +8,9 @@ from langsmith import Client
 from pydantic import BaseModel, Field, ValidationError
 
 from briefing.burden import county_burden
+from briefing.conditions import PROFILES, ConditionProfile
 from briefing.contracts import (
+    ASTHMA_SCOPE, ConditionScope,
     Brief, Burden, CareClaim, Evidence, Operation, OperationOutcome, RegistryResult, ResearchActivity, RunStage, SearchArgs,
 )
 from briefing.evidence import EmbeddingFailed, GuidelineIndex, approval_evidence, ollama_url
@@ -20,6 +22,7 @@ TOOL = "search_clinical_trials"
 
 
 class Checkpoint(BaseModel):
+    scope: ConditionScope = ASTHMA_SCOPE
     guideline: list[Evidence]
     registry: RegistryResult
     arguments: SearchArgs
@@ -33,8 +36,8 @@ class State(TypedDict, total=False):
     brief: Brief
 
 
-def select_search() -> tuple[SearchArgs, OperationOutcome]:
-    arguments = SearchArgs(condition="Asthma", population="adult-inclusive")
+def select_search(profile: ConditionProfile = PROFILES["asthma"]) -> tuple[SearchArgs, OperationOutcome]:
+    arguments = SearchArgs(condition=profile.registry_query, population="adult-inclusive")
 
     def decode(response: httpx.Response) -> SearchArgs:
         calls = response.json()["message"].get("tool_calls", [])
@@ -42,7 +45,10 @@ def select_search() -> tuple[SearchArgs, OperationOutcome]:
             raise EmptySourceResponse("No trial search tool call")
         if not isinstance(calls, list) or len(calls) != 1 or calls[0]["function"]["name"] != TOOL:
             raise ValueError("Expected one trial search tool call")
-        return SearchArgs.model_validate(calls[0]["function"]["arguments"])
+        requested = SearchArgs.model_validate(calls[0]["function"]["arguments"])
+        if requested != arguments:
+            raise ValueError("Trial search arguments differ from the confirmed condition scope")
+        return requested
 
     try:
         return call_source(
@@ -54,11 +60,11 @@ def select_search() -> tuple[SearchArgs, OperationOutcome]:
                 "options": {"temperature": 0, "num_predict": 512, "num_ctx": 2048},
                 "messages": [
                     {"role": "user", "content":
-                        "Call the provided tool to find adult asthma treatments and sponsors. /no_think"},
+                        f"Call the provided tool to find treatments and sponsors for {profile.scope.condition}. /no_think"},
                 ],
                 "tools": [{"type": "function", "function": {
                     "name": TOOL,
-                    "description": "Search trial records for Asthma with population adult-inclusive",
+                    "description": f"Search trial records for {profile.scope.condition} with population adult-inclusive",
                     "parameters": {
                         "type": "object",
                         "properties": {
@@ -77,22 +83,27 @@ def select_search() -> tuple[SearchArgs, OperationOutcome]:
         return arguments, "failed"
 
 
-def build_workflow(index: GuidelineIndex, saved: Callable[[], RegistryResult | None],
-                   persist: Callable[[str], bool], county_fips: str | None = None, *,
+def build_workflow(index: GuidelineIndex | None, saved: Callable[[], RegistryResult | None],
+                   persist: Callable[[str], bool], county_fips: str | None = None,
+                   profile: ConditionProfile = PROFILES["asthma"], *,
                    record_stage: Callable[[RunStage], bool] | None = None):
+    scope = profile.scope
+
     def begin(stage: RunStage):
         if record_stage is not None and not record_stage(stage):
             raise RuntimeError("Run lease expired before the next stage")
 
     def collect(state: State):
-        if state.get("checkpoint"):
+        if checkpoint := state.get("checkpoint"):
+            if checkpoint.scope != scope:
+                raise ValueError("Saved checkpoint scope does not match the queued briefing")
             return {}
         begin("guidelines")
         outcomes: dict[Operation, OperationOutcome] = {}
         guideline = []
         try:
             with span("retrieve_guidelines") as output:
-                guideline = index.retrieve()
+                guideline = index.retrieve() if index else []
                 output.update(status="ok", guideline_count=len(guideline))
         except EmptySourceResponse:
             outcomes.update(queryEmbedding="empty", guidelineSearch="skipped")
@@ -101,19 +112,24 @@ def build_workflow(index: GuidelineIndex, saved: Callable[[], RegistryResult | N
         except (KeyError, ValueError, RuntimeError, TypeError):
             outcomes.update(queryEmbedding="available", guidelineSearch="failed")
         else:
-            outcomes.update(queryEmbedding="available", guidelineSearch="available" if guideline else "empty")
+            if index is None:
+                outcomes.update(queryEmbedding="skipped", guidelineSearch="skipped")
+            else:
+                outcomes.update(queryEmbedding="available", guidelineSearch="available" if guideline else "empty")
 
         begin("prepare_trial_search")
-        arguments, tool_outcome = select_search()
+        arguments, tool_outcome = select_search(profile)
         outcomes["toolSelection"] = tool_outcome
         begin("trial_search")
         try:
-            registry = search_clinical_trials(arguments)
+            registry = search_clinical_trials(arguments, profile)
         except httpx.HTTPError:
             registry = RegistryResult(
                 trials=[], retrievedAt=datetime.now(timezone.utc), mode="unavailable",
                 outcomes={"phase3Search": "failed", "phase2Search": "failed", "registryVersion": "skipped"},
             )
+        if profile.include_unphased and registry.mode == "unavailable":
+            registry.outcomes.setdefault("unphasedSearch", "skipped")
         outcomes.update(registry.outcomes)
         if registry.mode == "unavailable":
             previous = saved()
@@ -122,12 +138,12 @@ def build_workflow(index: GuidelineIndex, saved: Callable[[], RegistryResult | N
 
         if county_fips:
             begin("community_burden")
-        burden = county_burden(county_fips)
+        burden = county_burden(county_fips, profile.burden_measure)
         outcomes["countyEstimate"] = {
             "available": "available", "no_coverage": "empty", "unavailable": "failed", "not_requested": "skipped",
         }[burden.status]
         checkpoint = Checkpoint(
-            guideline=guideline, registry=registry, arguments=arguments,
+            scope=scope, guideline=guideline, registry=registry, arguments=arguments,
             selection="model" if tool_outcome == "available" else "default",
             burden=burden, outcomes=outcomes,
         )
@@ -140,13 +156,15 @@ def build_workflow(index: GuidelineIndex, saved: Callable[[], RegistryResult | N
         checkpoint = state["checkpoint"]
         assert checkpoint is not None
         registry = checkpoint.registry
-        approval, fda = approval_evidence()
+        approval, fda = approval_evidence(scope.conditionId) or (None, None)
         care = [
             CareClaim(text=next(field.value for field in source.fields if field.label == "Reviewed summary"),
                       citationId=source.id)
             for source in checkpoint.guideline
         ]
-        sources = [*checkpoint.guideline, fda, *(study_evidence(trial, registry) for trial in registry.trials)]
+        sources = [*checkpoint.guideline, *(study_evidence(trial, registry) for trial in registry.trials)]
+        if fda:
+            sources.append(fda)
         if checkpoint.burden.evidence:
             sources.append(checkpoint.burden.evidence)
         match registry.mode:
@@ -159,6 +177,9 @@ def build_workflow(index: GuidelineIndex, saved: Callable[[], RegistryResult | N
             case _:
                 status = "live" if registry.trials else "no_matches"
         return {"brief": Brief(
+            condition=scope.condition, scope=scope,
+            careNote=None if scope.evidencePackVersion else
+            "This app has no curated guideline for this condition. Trial and organization evidence is shown when available.",
             generatedAt=datetime.now(timezone.utc), snapshotDate=registry.retrievedAt,
             care=care[0] if care else None, additionalCare=care[1:], approval=approval, trials=registry.trials,
             burden=checkpoint.burden,

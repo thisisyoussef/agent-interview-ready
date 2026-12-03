@@ -11,6 +11,8 @@
 | 125–140 min | Prepare one client slide | Present the buyer problem, proposed workflow, value, and pilot ask. Verify legibility in presentation view. |
 | 140–150 min | Rehearse from a clean session | Run the demo and practice concise answers. Save the verified commands, evidence mode, known limitations, and next action in the handoff if work is interrupted. |
 
+The [multi-condition pilot plan](universal-condition-support-plan.md) extends [the condition briefing flow](https://github.com/thisisyoussef/agent-interview-ready/issues/1). Use the existing asthma run for the interview script and use the pilot cases to verify the shared workflow.
+
 ## Build the request path
 
 1. The analyst submits a condition. FastAPI and Pydantic validate it and establish scope. For personal clinical requests, route to the population-level response before research tools run.

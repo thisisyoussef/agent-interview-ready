@@ -49,9 +49,10 @@ export function RunAnnouncement({ activity, slow, problem }: Feedback) {
   </p>;
 }
 
-export function BriefingProgress({ activity, slow, countyFips, headingRef }: {
+export function BriefingProgress({ activity, slow, condition, countyFips, headingRef }: {
   activity: RunActivity;
   slow: boolean;
+  condition: string | null;
   countyFips: string;
   headingRef: Ref<HTMLHeadingElement>;
 }) {
@@ -63,7 +64,7 @@ export function BriefingProgress({ activity, slow, countyFips, headingRef }: {
       <BriefingMark />
       <h1 tabIndex={-1} ref={headingRef}>Building your briefing</h1>
       <div className="progress-scope">
-        <strong>Adult asthma</strong>
+        <strong>{condition ?? "Checking condition coverage"}</strong>
         <span>U.S. care and approvals{countyFips && <> <span className="progress-county">FIPS {countyFips}</span></>}</span>
       </div>
     </div>

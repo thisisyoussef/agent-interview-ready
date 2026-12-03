@@ -101,11 +101,11 @@ def test_workflow_reports_work_at_execution_boundaries_and_skips_saved_steps(mon
             assert events[-1] == "guidelines"
             return []
 
-    def select():
+    def select(_profile):
         assert events[-1] == "prepare_trial_search"
         return SearchArgs(condition="Asthma", population="adult-inclusive"), "empty"
 
-    def search(_):
+    def search(_arguments, _profile):
         assert events[-1] == "trial_search"
         return RegistryResult(trials=[], retrievedAt=datetime.now(timezone.utc), mode="live")
 
@@ -121,7 +121,7 @@ def test_workflow_reports_work_at_execution_boundaries_and_skips_saved_steps(mon
     checkpoints = []
     monkeypatch.setattr("briefing.workflow.select_search", select)
     monkeypatch.setattr("briefing.workflow.search_clinical_trials", search)
-    monkeypatch.setattr("briefing.workflow.county_burden", lambda _: Burden(status="no_coverage"))
+    monkeypatch.setattr("briefing.workflow.county_burden", lambda _fips, _measure: Burden(status="no_coverage"))
     graph = build_workflow(Index(), lambda: None, persist, "26163", record_stage=report)
     graph.invoke({"checkpoint": None})
     assert events == ["guidelines", "prepare_trial_search", "trial_search", "community_burden", "validate_brief"]
@@ -135,13 +135,13 @@ def test_missing_guidance_is_explicit_and_other_sections_survive(monkeypatch):
         def retrieve(self):
             raise RuntimeError("index unavailable")
 
-    def search(_):
+    def search(_arguments, _profile):
         return RegistryResult(
             trials=[], retrievedAt=datetime.now(timezone.utc), mode="live", candidates=2,
         )
 
     monkeypatch.setattr("briefing.workflow.search_clinical_trials", search)
-    monkeypatch.setattr("briefing.workflow.select_search", lambda: (
+    monkeypatch.setattr("briefing.workflow.select_search", lambda _profile: (
         SearchArgs(condition="Asthma", population="adult-inclusive"), "failed",
     ))
     brief = build_workflow(MissingIndex(), lambda: None, lambda _: True).invoke({"checkpoint": None})["brief"]
