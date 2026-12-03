@@ -1,0 +1,59 @@
+import argparse
+import logging
+import time
+
+from qdrant_client import QdrantClient
+
+from briefing.evidence import GuidelineIndex
+from briefing.queue import RunQueue, state_dir
+from briefing.workflow import Checkpoint, build_workflow
+
+logger = logging.getLogger(__name__)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Install the guideline pack or serve the durable queue")
+    parser.add_argument("--ingest-only", action="store_true")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+
+    directory = state_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    index_client = QdrantClient(path=str(directory / "qdrant"))
+    try:
+        index = GuidelineIndex(index_client)
+        try:
+            index.ingest()
+            logger.info("Guideline pack installed: %s", index.collection)
+        except Exception as error:
+            if args.ingest_only:
+                raise
+            logger.warning("Guideline pack setup unavailable (%s)", type(error).__name__)
+        if args.ingest_only:
+            return
+        queue = RunQueue(directory / "runs.sqlite")
+        logger.info("Briefing worker ready")
+        while True:
+            claim = queue.claim()
+            if claim is None:
+                time.sleep(0.4)
+                continue
+            try:
+                graph = build_workflow(index, queue.latest_live_registry,
+                                       lambda value: queue.save_checkpoint(claim, value), claim.county_fips)
+                checkpoint = Checkpoint.model_validate_json(claim.checkpoint) if claim.checkpoint else None
+                brief = graph.invoke({"checkpoint": checkpoint})["brief"]
+                if queue.finish(claim, brief):
+                    logger.info("Completed run %s (%s, %s studies)", claim.id, brief.registry, len(brief.trials))
+            except Exception as error:
+                logger.error("Run %s failed (%s)", claim.id, type(error).__name__)
+                queue.finish(claim, None)
+    finally:
+        index_client.close()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass

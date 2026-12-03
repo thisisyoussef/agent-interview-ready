@@ -1,0 +1,123 @@
+import { z } from "zod";
+import type { Run } from "./briefing";
+
+export const runId = z.uuid();
+const timestamp = z.iso.datetime({ offset: true });
+const source = z.object({
+  id: z.string(),
+  kind: z.enum(["Guideline evidence", "Study record evidence", "FDA evidence", "CDC evidence"]),
+  title: z.string(),
+  publisher: z.string(),
+  location: z.string(),
+  sourceDate: z.string(),
+  retrievedAt: timestamp,
+  url: z.url({ protocol: /^https$/ }),
+  fields: z.array(z.object({ label: z.string(), value: z.string() })),
+});
+const claim = z.object({ text: z.string(), citationId: z.string() });
+const trial = z.object({
+  id: z.string().regex(/^NCT\d{8}$/),
+  name: z.string(),
+  population: z.string(),
+  phases: z.array(z.string()),
+  status: z.string(),
+  date: z.iso.date().nullable(),
+  sponsor: z.string(),
+  collaborators: z.array(z.string()),
+  results: z.string(),
+  locations: z.string(),
+});
+const sectionContract = z.object({
+  standardOfCare: z.object({
+    status: z.enum(["available", "unavailable"]),
+    claims: z.array(claim),
+    note: z.string(),
+  }),
+  emergingTreatments: z.object({
+    status: z.enum(["live", "no_matches", "outage", "fallback"]),
+    scope: z.string(),
+    studies: z.array(trial),
+  }),
+  organizationsInvolved: z.object({
+    status: z.enum(["available", "no_matches", "unavailable"]),
+    organizations: z.array(z.object({
+      name: z.string(),
+      roles: z.array(z.object({ studyId: z.string(), role: z.enum(["Lead sponsor", "Collaborator"]) })),
+    })),
+  }),
+  regulatoryEvidence: claim,
+  populationBurden: z.discriminatedUnion("status", [
+    z.object({
+      status: z.literal("available"),
+      location: z.string(),
+      year: z.number(),
+      prevalence: z.number(),
+      lower95: z.number(),
+      upper95: z.number(),
+      evidence: source,
+    }),
+    z.object({
+      status: z.enum(["not_requested", "no_coverage", "unavailable"]),
+      reason: z.string().nullable(),
+    }),
+  ]),
+});
+const run = z.object({
+  id: runId,
+  status: z.enum(["queued", "running", "completed", "failed"]),
+  brief: z.object({
+    generatedAt: timestamp,
+    snapshotDate: timestamp,
+    sections: sectionContract,
+    evidence: z.record(z.string(), source),
+    activity: z.object({
+      tool: z.string(),
+      selection: z.enum(["model", "default"]),
+      arguments: z.object({ condition: z.string(), population: z.string() }),
+      candidates: z.number(),
+      registryProcessedAt: z.string().nullable(),
+    }),
+  }).nullable(),
+});
+
+export function parseRun(payload: unknown): Run {
+  const { id, status, brief } = run.parse(payload);
+  if (status !== "completed") return { id, status, brief: null };
+  if (!brief) throw new Error("Completed briefing is missing its result");
+
+  const { standardOfCare, emergingTreatments, organizationsInvolved, regulatoryEvidence, populationBurden } = brief.sections;
+  const { evidence } = brief;
+  function expectSource(sourceId: string, kind: z.infer<typeof source>["kind"]) {
+    const item = evidence[sourceId];
+    if (item?.id !== sourceId || item.kind !== kind) throw new Error("Briefing citation does not resolve");
+  }
+  for (const entry of standardOfCare.claims) expectSource(entry.citationId, "Guideline evidence");
+  for (const study of emergingTreatments.studies) expectSource(study.id, "Study record evidence");
+  expectSource(regulatoryEvidence.citationId, "FDA evidence");
+  if (populationBurden.status === "available") expectSource(populationBurden.evidence.id, "CDC evidence");
+
+  return {
+    id,
+    status,
+    brief: {
+      generatedAt: brief.generatedAt,
+      snapshotDate: brief.snapshotDate,
+      care: standardOfCare.claims[0] ?? null,
+      additionalCare: standardOfCare.claims.slice(1),
+      careNote: standardOfCare.note,
+      approval: regulatoryEvidence,
+      registry: emergingTreatments.status,
+      trialScope: emergingTreatments.scope,
+      trials: emergingTreatments.studies,
+      organizations: organizationsInvolved.organizations.map(({ name, roles }) => ({
+        name, roles: roles.map(({ studyId, role }) => ({ trialId: studyId, role })),
+      })),
+      burden: populationBurden.status === "available" ? populationBurden : {
+        status: populationBurden.status,
+        reason: populationBurden.reason ?? undefined,
+      },
+      activity: brief.activity,
+      evidence,
+    },
+  };
+}

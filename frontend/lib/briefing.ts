@@ -1,0 +1,111 @@
+export type Evidence = {
+  id: string;
+  kind: "Guideline evidence" | "Study record evidence" | "FDA evidence" | "CDC evidence";
+  title: string;
+  publisher: string;
+  location: string;
+  sourceDate: string;
+  retrievedAt: string;
+  url: string;
+  fields: { label: string; value: string }[];
+};
+
+export type Trial = {
+  id: string;
+  name: string;
+  population: string;
+  phase?: string;
+  phases?: string[];
+  status: string;
+  date: string | null;
+  sponsor: string;
+  collaborators: string[];
+  results: string;
+  locations: string;
+  approvalId?: string;
+};
+
+export type Organization = { name: string; roles: { trialId: string; role: string }[] };
+
+export type Brief = {
+  generatedAt: string;
+  snapshotDate: string;
+  care: { text: string; citationId: string } | null;
+  trials: Trial[];
+  careNote?: string;
+  trialScope?: string;
+  organizations?: Organization[];
+  evidence: Record<string, Evidence>;
+  additionalCare?: NonNullable<Brief["care"]>[];
+  approval?: Brief["care"];
+  burden?: {
+    status: "not_requested" | "no_coverage" | "unavailable" | "available";
+    reason?: string;
+    location?: string;
+    year?: number;
+    prevalence?: number;
+    lower95?: number;
+    upper95?: number;
+    evidence?: Evidence;
+  };
+  registry: "live" | "no_matches" | "saved" | "empty" | "outage" | "fallback";
+  activity?: {
+    tool: string;
+    selection: "model" | "default";
+    arguments: { condition: string; population: string };
+    candidates: number;
+    registryProcessedAt: string | null;
+  };
+};
+export type Scenario = "saved" | "empty" | "outage" | "fallback" | "error";
+export type Run = { id: string; status: "queued" | "running" | "completed" | "failed"; brief: Brief | null };
+
+export function trialPhases(trial: Trial) {
+  return trial.phases ?? (trial.phase ? [trial.phase] : []);
+}
+
+export function displayDate(value: string) {
+  return new Intl.DateTimeFormat("en-US", {
+    dateStyle: "medium", timeZone: "America/Detroit",
+  }).format(new Date(value.length === 10 ? value + "T12:00:00Z" : value));
+}
+
+export function displayTimestamp(value: string) {
+  return new Intl.DateTimeFormat("en-US", {
+    dateStyle: "medium", timeStyle: "short", timeZone: "America/Detroit",
+  }).format(new Date(value)) + " ET";
+}
+
+export function isPersonalRequest(value: string) {
+  return /\b(dos(?:e|es|age|ing)|puffs?|diagnos\w*|prescri\w*|my|me|patient|should i|for an individual|which (?:inhaler|drug|medication|treatment)|what (?:inhaler|drug|medication|treatment) should|\d+\s*(?:mg|mcg))\b/i.test(value);
+}
+
+export function readFollowUp(value: string) {
+  const text = value.trim().replace(/[.?!]+$/, "");
+  if (isPersonalRequest(text)) return { kind: "redirect" } as const;
+  if (/^(?:clear|reset)(?: (?:the |all )?filters?)?$/i.test(text)) {
+    return { kind: "clear" } as const;
+  }
+  const phase = /^(?:(?:show|list|filter to|keep) )?(?:only )?phase ([1-4])(?: trials?)?(?: only)?(?: please)?$/i.exec(text);
+  return phase ? { kind: "phase", phase: phase[1] } as const : { kind: "unknown" } as const;
+}
+
+export function organizationsFor(trials: Trial[]) {
+  const organizations = new Map<string, Organization>();
+  for (const trial of trials) {
+    const roles = [
+      { name: trial.sponsor, role: "Lead sponsor" },
+      ...trial.collaborators.map(name => ({ name, role: "Collaborator" })),
+    ];
+    for (const { name, role } of roles) {
+      if (!name.trim()) continue;
+      const key = name.trim().toLowerCase();
+      const organization = organizations.get(key) ?? { name, roles: [] };
+      if (!organization.roles.some(existing => existing.trialId === trial.id && existing.role === role)) {
+        organization.roles.push({ trialId: trial.id, role });
+      }
+      organizations.set(key, organization);
+    }
+  }
+  return [...organizations.values()];
+}

@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Condition briefing design library</title>
+<style>
+  :root {
+    --page:#f8f7fa; --surface:#fff; --ink:#20172e; --muted:#554d63;
+    --accent:#573485; --selected:#eee7f8; --line:#d7cee2;
+    --warn-bg:#fff2de; --warn:#62420e; --error-bg:#fae9e8; --error:#762f32;
+    --space:4px; --radius:12px;
+    color:var(--ink); background:var(--page); font:16px/1.5 system-ui,sans-serif;
+  }
+  * {box-sizing:border-box}
+  body {max-width:1180px;margin:auto;padding:24px}
+  h1,h2,h3,h4,p,dl,dd {margin:0}
+  h1 {font-size:clamp(25px,4vw,40px);letter-spacing:-.04em;line-height:1.16}
+  h2 {font-size:22px;letter-spacing:-.025em;line-height:1.25}
+  h3 {font-size:17px;line-height:1.35}
+  h4 {font-size:14px}
+  a {color:var(--accent);text-underline-offset:3px}
+  :focus-visible {outline:3px solid var(--accent);outline-offset:3px}
+  input,select,button {font:inherit;color:inherit}
+  button,select {cursor:pointer}
+  button,input,select {min-height:42px;padding:7px 11px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+  .primary {background:var(--accent);color:white;border-color:var(--accent)}
+  .citation,.chip {background:var(--selected);color:var(--accent);font-size:13px;font-weight:650;min-height:30px;padding:3px 7px}
+  .citation[aria-expanded=true] {background:var(--accent);color:white}
+  .quiet {color:var(--muted);font-size:13px}
+  .gallery-header,.panel,.stack {display:grid;gap:calc(var(--space) * 3)}
+  .gallery-header {padding-bottom:20px;border-bottom:1px solid var(--line);margin-bottom:20px}
+  .row {display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px}
+  .right {margin-left:auto}
+  .panel {padding:16px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);min-width:0}
+  .examples {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .examples form label,.field {display:grid;gap:4px}
+  .examples button,.examples input {width:fit-content;max-width:100%}
+  .workspace {display:grid;gap:12px;align-items:start;grid-template-columns:minmax(0,1fr)}
+  .workspace.inspecting {grid-template-columns:minmax(0,1fr) minmax(270px,33%)}
+  .brief-title {border-left:4px solid var(--accent)}
+  .takeaways {padding:0;margin:0;list-style:none}
+  .takeaways li + li,.org + .org {border-top:1px solid var(--line)}
+  .takeaways li,.org {padding:9px 0}
+  .takeaways .citation {margin-top:3px}
+  .followup input {flex:1;min-width:120px}
+  section {scroll-margin-top:14px}
+  .scroller {overflow-x:auto}
+  table {width:100%;border-collapse:collapse;text-align:left;font-size:14px}
+  th,td {padding:8px 7px;vertical-align:top;border-bottom:1px solid var(--line)}
+  thead {background:var(--selected)}
+  td time,.record {white-space:nowrap}
+  .org .citation {margin-left:3px}
+  aside {border-top:3px solid var(--accent)!important;overflow-wrap:anywhere}
+  aside header {display:flex;align-items:center;justify-content:space-between;gap:6px}
+  aside h2 {font-size:20px}
+  aside dl {display:grid;gap:6px}
+  aside dt {color:var(--muted);font-size:13px;font-weight:650}
+  .notice {border-left:3px solid var(--accent);padding:8px 10px;background:var(--selected);color:var(--ink)}
+  .notice.warning {background:var(--warn-bg);color:var(--warn);border-color:var(--warn)}
+  .notice.error {background:var(--error-bg);color:var(--error);border-color:var(--error)}
+  .notice button {margin-top:5px}
+  details summary {cursor:pointer;font-weight:650;color:var(--accent)}
+  details[open] summary {margin-bottom:8px}
+  .gallery-controls {border:1px dashed var(--line);padding:10px;border-radius:8px}
+  [hidden] {display:none!important}
+  @media(max-width:780px) {
+    body {padding:14px}
+    .workspace.inspecting,.examples {grid-template-columns:1fr}
+    aside {grid-row:1}
+  }
+  @media(pointer:coarse) {button,select,input,.chip,.citation {min-height:44px}}
+</style>
+<header class="gallery-header">
+  <h1>Condition briefing design library</h1>
+  <p>Explore the five P0 stories with fixture data and simulated service responses.</p>
+  <nav class="row" aria-label="Gallery examples">
+    <a href="#entry">Condition entry</a><a href="#brief">Shared briefing</a><a href="#recovery">Recovery states</a><a href="#redirect">Population redirect</a>
+  </nav>
+</header>
+<main class="stack">
+  <div class="examples">
+    <section id="entry" class="panel" aria-labelledby="entry-title">
+      <h2 id="entry-title">Condition entry</h2>
+      <form class="stack" id="entry-form">
+        <label for="condition">Condition</label>
+        <input id="condition" value="Asthma" aria-describedby="entry-message">
+        <button class="primary" type="submit">Generate brief</button>
+      </form>
+      <div id="entry-message" aria-live="polite"></div>
+    </section>
+    <section id="redirect" class="panel" aria-labelledby="redirect-title">
+      <h2 id="redirect-title">Personal treatment redirect</h2>
+      <p>For an individual dose or treatment decision, speak with a clinician. You can still review care for adults with asthma as a population.</p>
+      <button id="overview" type="button">View adult asthma overview</button>
+    </section>
+  </div>
+  <section id="recovery" class="panel gallery-controls" aria-labelledby="recovery-title">
+    <h2 id="recovery-title">Preview recovery states</h2>
+    <div class="row">
+      <label for="registry-mode">Trial section</label>
+      <select id="registry-mode"><option value="sample">Sample results</option><option value="empty">No matching trials</option><option value="outage">Registry unavailable</option><option value="saved">Outage with saved records</option></select>
+      <label for="entry-mode">Entry request</label>
+      <select id="entry-mode"><option value="sample">Sample result</option><option value="error">Request fails</option></select>
+      <a href="#pipeline">See trial section</a>
+    </div>
+  </section>
+  <section id="brief" class="stack" aria-labelledby="condition-title">
+    <header class="panel brief-title">
+      <div class="row"><h2 id="condition-title" tabindex="-1">Adult asthma</h2><button class="right" id="new-brief" type="button">Start new briefing</button></div>
+      <p>Adults 18+ · U.S. care and approvals · Briefing date 3 Dec 2026</p>
+      <nav class="row" aria-label="Briefing sections"><a href="#care">Current care</a><a href="#pipeline">Treatments in development</a><a href="#organizations">Organizations involved</a></nav>
+    </header>
+    <div class="workspace">
+      <div class="stack">
+        <section class="panel" aria-labelledby="glance">
+          <h2 id="glance">At a glance</h2>
+          <ul class="takeaways">
+            <li id="care"><h3>Current care</h3><p>For moderate to severe persistent asthma, U.S. guidance describes a combination inhaler for daily control and symptom relief at steps 3–4.</p>
+              <button class="citation" type="button" data-source="guideline">View guideline evidence</button>
+              <p class="quiet">Coverage gap · Local treatment patterns were outside scope.</p></li>
+            <li><h3>Treatments in development</h3><p>See the trial shortlist for interventions in research and additional studies of approved treatments.</p></li>
+            <li><h3>Organizations involved</h3><p>Check each organization’s documented role in the studies shown.</p></li>
+          </ul>
+        </section>
+        <form class="panel" id="followup-form">
+          <label for="followup"><strong>Ask a follow-up</strong></label>
+          <div class="row followup"><input id="followup" placeholder="Show only phase 3 trials"><button class="primary" type="submit">Send</button></div>
+          <div id="followup-feedback" class="quiet" role="status"></div>
+        </form>
+        <section id="pipeline" class="panel">
+          <h2>Treatments in development</h2>
+          <p>Trial search includes international studies.</p>
+          <div class="row">
+            <label for="phase">Phase</label>
+            <select id="phase"><option value="">All phases</option><option value="2">Phase 2</option><option value="3">Phase 3</option></select>
+            <label for="status">Registry status</label>
+            <select id="status"><option value="">All statuses</option><option>Recruiting</option><option>Completed</option></select>
+          </div>
+          <div id="chips" class="row"></div><div id="result-count" class="quiet" role="status"></div>
+          <div id="trial-message" aria-live="polite"></div>
+          <div id="trial-table" class="scroller" role="region" aria-label="Trial comparison table" tabindex="0">
+            <table>
+              <thead><tr><th scope="col">Intervention and population</th><th scope="col">Phase</th><th scope="col">Registry status</th><th scope="col">Record update</th><th scope="col">NCT ID</th><th scope="col">U.S. approval</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </section>
+        <section id="organizations" class="panel"><h2>Organizations involved</h2><div id="org-list"></div></section>
+        <details class="panel"><summary>View research activity</summary>
+          <p><strong>Recorded replay example</strong> · Search ClinicalTrials.gov</p>
+          <p>Validated example arguments · Condition: asthma · Population: adult · Trial geography: worldwide</p>
+          <p>Result sample · Three study records from the selected evidence packet.</p>
+          <div class="row" id="activity-links"></div>
+        </details>
+      </div>
+      <aside class="panel" id="evidence" aria-labelledby="evidence-title" hidden>
+        <header><h2 id="evidence-title">Evidence</h2><button id="close-evidence" type="button">Close evidence</button></header>
+        <div id="evidence-body" class="stack"></div>
+      </aside>
+    </div>
+  </section>
+</main>
+<script>
+  const byId = (id) => document.getElementById(id);
+  const trialData = [
+    {id:'NCT07359846', name:'GB-0895', population:'Adults and adolescents 12+ with severe uncontrolled asthma', phase:'3', status:'Recruiting', date:'17 Nov 2026', sponsor:'Generate Biomedicines', results:'No results posted'},
+    {id:'NCT06750289', name:'Benralizumab', population:'Adults with uncontrolled eosinophilic asthma', phase:'3', status:'Completed', date:'16 Oct 2026', sponsor:'AstraZeneca', results:'No results posted', approval:true},
+    {id:'NCT04129931', name:'Multiple interventions · PrecISE', population:'Adults and adolescents 12+ with severe and/or exacerbation-prone asthma', phase:'2', status:'Completed', date:'1 Apr 2026', sponsor:'University of North Carolina, Chapel Hill', collaborator:'National Heart, Lung, and Blood Institute', results:'Results posted'}
+  ];
+  const citations = {
+    guideline:{
+      title:'Guideline evidence', publisher:'NHLBI · 2020 Focused Updates · At-a-Glance Guide, p. 6',
+      fields:{
+        'Applicable population':'Ages 12+ with moderate to severe persistent asthma already taking low- or medium-dose inhaled corticosteroids.',
+        'Attributed summary':'The guide describes ICS-formoterol for daily control and symptom relief at steps 3–4.',
+        'Source date':'2020 edition', 'Retrieval time':'Unavailable in this gallery fixture'
+      },
+      link:'https://www.nhlbi.nih.gov/sites/default/files/publications/Asthma%20Clinicians%20At-a-Glance%20508_02-03-21.pdf#page=6',
+      action:'Open guideline section'
+    },
+    approval:{
+      title:'FDA evidence', publisher:'U.S. Food and Drug Administration · Fasenra label, §1.1',
+      fields:{Indication:'Add-on maintenance treatment for severe asthma with an eosinophilic phenotype, age 6 and older.', Jurisdiction:'United States', 'Source date':'May 2026 revision','Retrieval time':'Unavailable in this gallery fixture'},
+      link:'https://www.accessdata.fda.gov/drugsatfda_docs/label/2026/761070s023lbl.pdf',
+      action:'Open FDA evidence'
+    }
+  };
+  for (const study of trialData) {
+    citations[study.id] = {
+      title:'Study record evidence', publisher:`ClinicalTrials.gov · ${study.id} · ${study.name}`,
+      fields:{Population:study.population, Phase:study.phase, 'Registry status':study.status, 'Results availability':study.results, 'Lead sponsor':study.sponsor, ...(study.collaborator ? {Collaborator:study.collaborator} : {}), 'Record update':study.date,'Retrieval time':'Unavailable in this gallery fixture'},
+      link:`https://clinicaltrials.gov/study/${study.id}`, action:'Open study record'
+    };
+  }
+  const citation = (id, label) => `<button class="citation" type="button" data-source="${id}" aria-controls="evidence" aria-expanded="false">${label}</button>`;
+  let openSource = null;
+  let sourceTrigger = null;
+  let requestVersion = 0;
+  byId('activity-links').innerHTML = trialData.map(study => citation(study.id, study.id)).join('');
+
+  function closeEvidence(restoreFocus) {
+    byId('evidence').hidden = true;
+    document.querySelector('.workspace').classList.remove('inspecting');
+    sourceTrigger?.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) (sourceTrigger?.isConnected ? sourceTrigger : byId('phase')).focus();
+    openSource = null;
+    sourceTrigger = null;
+  }
+
+  function showEvidence(button) {
+    sourceTrigger?.setAttribute('aria-expanded', 'false');
+    sourceTrigger = button;
+    openSource = button.dataset.source;
+    const source = citations[openSource];
+    button.setAttribute('aria-expanded', 'true');
+    byId('evidence-title').textContent = source.title;
+    byId('evidence-body').innerHTML = `<h3>${source.publisher}</h3><dl>${Object.entries(source.fields).map(([label,value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl><a href="${source.link}" target="_blank" rel="noopener noreferrer">${source.action} ↗</a>`;
+    byId('evidence').hidden = false;
+    document.querySelector('.workspace').classList.add('inspecting');
+    byId('close-evidence').focus();
+  }
+
+  function updateTrials() {
+    const phase = byId('phase').value;
+    const status = byId('status').value;
+    const mode = byId('registry-mode').value;
+    const fullSet = mode === 'sample' || mode === 'saved' ? trialData : [];
+    const visible = fullSet.filter(study => (!phase || study.phase === phase) && (!status || study.status === status));
+    const notice = mode === 'outage' || mode === 'saved'
+      ? `<div class="notice ${mode === 'outage' ? 'error' : 'warning'}"><strong>The trial registry is unavailable.</strong>
+          ${mode === 'saved' ? '<p>Showing saved records from 3 Dec 2026.</p>' : ''}
+          <button type="button" data-action="retry-trials">Retry trial search</button></div>`
+      : '';
+    const empty = !visible.length && mode !== 'outage'
+      ? `<div class="notice"><strong>No matching trials.</strong>${phase || status ? '<p>Clear an applied filter to broaden the search.</p>' : ''}</div>`
+      : '';
+    if (openSource && sourceTrigger.closest('#pipeline,#organizations') &&
+      !(visible.some(study => study.id === openSource) || openSource === 'approval' && visible.some(study => study.approval))) {
+      closeEvidence(false);
+    }
+    byId('trial-message').innerHTML = notice + empty;
+    byId('result-count').textContent = mode === 'outage' ? '' : `Matching studies ${visible.length}`;
+    byId('chips').innerHTML = (phase ? `<button class="chip" type="button" data-action="clear-phase" aria-label="Clear phase filter">Phase ${phase} ×</button>` : '') +
+      (status ? `<button class="chip" type="button" data-action="clear-status" aria-label="Clear registry status filter">${status} ×</button>` : '');
+    byId('trial-table').hidden = !visible.length;
+    document.querySelector('tbody').innerHTML = visible.map(study => `<tr>
+      <th scope="row">${study.name}<br><small>${study.population}</small></th><td>${study.phase}</td><td>${study.status}</td><td>${study.date}</td>
+      <td>${citation(study.id, study.id)}</td><td>${study.approval ? citation('approval','Approved · FDA') : 'Unverified'}</td></tr>`).join('');
+    const orgs = new Map();
+    for (const study of visible) {
+      for (const [name, role] of [[study.sponsor,'Lead sponsor'],[study.collaborator,'Collaborator']]) {
+        if (!name) continue;
+        if (!orgs.has(name)) orgs.set(name, []);
+        orgs.get(name).push(`<p class="quiet">${role} ${citation(study.id, study.id)}</p>`);
+      }
+    }
+    byId('org-list').innerHTML = [...orgs].map(([name,roles]) => `<div class="org"><h3>${name}</h3>${roles.join('')}</div>`).join('') ||
+      '<p>No organization roles from the studies shown.</p>';
+    if (openSource && !sourceTrigger.isConnected) {
+      sourceTrigger = byId('brief').querySelector(`[data-source="${openSource}"]`);
+      sourceTrigger?.setAttribute('aria-expanded','true');
+    }
+  }
+
+  function showBrief() {
+    byId('brief').hidden = false;
+    byId('condition-title').focus();
+  }
+
+  byId('entry-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const version = ++requestVersion;
+    const condition = byId('condition').value.trim();
+    const message = byId('entry-message');
+    if (!condition) {
+      message.textContent = 'Enter a condition to start a briefing.';
+      return;
+    }
+    if (!/^(adult )?asthma$/i.test(condition)) {
+      message.innerHTML = '<div class="notice">Guideline coverage is available for adult asthma.<br><button type="button" data-action="use-asthma">Use adult asthma</button></div>';
+      return;
+    }
+    message.textContent = 'Gathering guidelines and trial records…';
+    setTimeout(() => {
+      if (version !== requestVersion) return;
+      if (byId('entry-mode').value === 'error') {
+        message.innerHTML = '<div class="notice error">The brief couldn’t load.<br><button type="button" data-action="retry-entry">Try again</button></div>';
+        return;
+      }
+      message.textContent = '';
+      showBrief();
+    }, 350);
+  });
+  byId('followup-form').addEventListener('submit', event => {
+    event.preventDefault();
+    if (/\bphase\s+3\b/i.test(byId('followup').value)) {
+      byId('phase').value = '3';
+      updateTrials();
+      byId('followup-feedback').textContent = 'Phase 3 applied to adult asthma.';
+    } else {
+      byId('followup-feedback').textContent = 'Try “Show only phase 3 trials.”';
+    }
+  });
+  byId('new-brief').addEventListener('click', () => {
+    ++requestVersion;
+    closeEvidence(false);
+    for (const field of ['phase','status','condition','followup']) byId(field).value = '';
+    for (const label of ['entry-message','followup-feedback']) byId(label).textContent = '';
+    byId('registry-mode').value = 'sample';
+    byId('entry-mode').value = 'sample';
+    byId('brief').hidden = true;
+    updateTrials();
+    byId('condition').focus();
+  });
+  byId('overview').addEventListener('click', showBrief);
+  byId('close-evidence').addEventListener('click', () => closeEvidence(true));
+  byId('evidence').addEventListener('keydown', event => {
+    if (event.key === 'Escape') closeEvidence(true);
+  });
+  for (const field of ['phase','status','registry-mode']) {
+    byId(field).addEventListener('change', () => {
+      byId('followup-feedback').textContent = '';
+      updateTrials();
+    });
+  }
+  document.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    if (button.dataset.source) showEvidence(button);
+    const action = button.dataset.action;
+    if (action === 'clear-phase' || action === 'clear-status') {
+      const field = byId(action === 'clear-phase' ? 'phase' : 'status');
+      field.value = '';
+      byId('followup-feedback').textContent = '';
+      updateTrials();
+      field.focus();
+    }
+    if (action === 'retry-trials') {
+      byId('registry-mode').value = 'sample';
+      updateTrials();
+      byId('phase').focus();
+    }
+    if (action === 'use-asthma' || action === 'retry-entry') {
+      if (action === 'use-asthma') byId('condition').value = 'Asthma';
+      if (action === 'retry-entry') byId('entry-mode').value = 'sample';
+      byId('entry-form').requestSubmit();
+    }
+  });
+  updateTrials();
+</script>
+</html>

@@ -1,0 +1,181 @@
+from datetime import date, datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
+
+
+class EvidenceField(BaseModel):
+    label: str
+    value: str
+
+
+class Evidence(BaseModel):
+    id: str
+    kind: Literal["Guideline evidence", "Study record evidence", "FDA evidence", "CDC evidence"]
+    title: str
+    publisher: str
+    location: str
+    sourceDate: str
+    retrievedAt: datetime
+    url: str
+    fields: list[EvidenceField]
+
+
+class CareClaim(BaseModel):
+    text: str
+    citationId: str
+
+
+class Trial(BaseModel):
+    id: str = Field(pattern=r"^NCT\d{8}$")
+    name: str
+    population: str
+    phases: list[str]
+    status: str
+    date: date | None
+    sponsor: str
+    collaborators: list[str]
+    results: str
+    locations: str
+
+
+class SearchArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    condition: Literal["Asthma"]
+    population: Literal["adult-inclusive"]
+
+
+class RegistryResult(BaseModel):
+    trials: list[Trial]
+    retrievedAt: datetime
+    registryProcessedAt: str | None = None
+    mode: Literal["live", "unavailable", "saved"]
+    candidates: int = 0
+
+
+class ResearchActivity(BaseModel):
+    tool: Literal["search_clinical_trials"]
+    selection: Literal["model", "default"]
+    arguments: SearchArgs
+    candidates: int
+    registryProcessedAt: str | None
+
+
+class Burden(BaseModel):
+    status: Literal["not_requested", "no_coverage", "unavailable", "available"]
+    reason: str | None = None
+    fips: str | None = None
+    location: str | None = None
+    year: int | None = None
+    prevalence: float | None = None
+    lower95: float | None = None
+    upper95: float | None = None
+    evidence: Evidence | None = None
+
+
+class OrganizationRole(BaseModel):
+    studyId: str
+    role: Literal["Lead sponsor", "Collaborator"]
+
+
+class Organization(BaseModel):
+    name: str
+    roles: list[OrganizationRole] = Field(default_factory=list)
+
+
+class CareSection(BaseModel):
+    status: Literal["available", "unavailable"]
+    claims: list[CareClaim]
+    note: str
+
+
+class PipelineSection(BaseModel):
+    status: Literal["live", "no_matches", "outage", "fallback"]
+    scope: str
+    studies: list[Trial]
+
+
+class OrganizationsSection(BaseModel):
+    status: Literal["available", "no_matches", "unavailable"]
+    organizations: list[Organization]
+
+
+class Sections(BaseModel):
+    standardOfCare: CareSection
+    emergingTreatments: PipelineSection
+    organizationsInvolved: OrganizationsSection
+    regulatoryEvidence: CareClaim
+    populationBurden: Burden
+
+
+class Brief(BaseModel):
+    condition: Literal["Adult asthma"] = "Adult asthma"
+    population: Literal["Adults 18+"] = "Adults 18+"
+    careJurisdiction: Literal["US"] = "US"
+    generatedAt: datetime
+    snapshotDate: datetime
+    care: CareClaim | None
+    additionalCare: list[CareClaim]
+    approval: CareClaim
+    trials: list[Trial]
+    evidence: dict[str, Evidence]
+    registry: Literal["live", "no_matches", "outage", "fallback"]
+    activity: ResearchActivity
+    burden: Burden = Field(default_factory=lambda: Burden(status="not_requested"))
+
+    @computed_field
+    @property
+    def sections(self) -> Sections:
+        organizations: dict[str, Organization] = {}
+        for trial in self.trials:
+            roles = [(trial.sponsor, "Lead sponsor"), *((name, "Collaborator") for name in trial.collaborators)]
+            for name, role in roles:
+                if not name.strip():
+                    continue
+                key = name.strip().casefold()
+                organization = organizations.setdefault(key, Organization(name=name))
+                entry = OrganizationRole(studyId=trial.id, role=role)
+                if entry not in organization.roles:
+                    organization.roles.append(entry)
+        claims = [self.care, *self.additionalCare] if self.care else self.additionalCare
+        return Sections(
+            standardOfCare=CareSection(
+                status="available" if claims else "unavailable", claims=claims,
+                note="The NHLBI pack covers selected topics." if claims else "Guideline evidence is unavailable for this run.",
+            ),
+            emergingTreatments=PipelineSection(status=self.registry, scope="Includes international studies", studies=self.trials),
+            organizationsInvolved=OrganizationsSection(
+                status="unavailable" if self.registry == "outage" else "available" if organizations else "no_matches",
+                organizations=list(organizations.values()),
+            ),
+            regulatoryEvidence=self.approval,
+            populationBurden=self.burden,
+        )
+
+    @model_validator(mode="after")
+    def validate_citations(self):
+        def require(evidence_id: str, kind: str):
+            source = self.evidence.get(evidence_id)
+            if source is None or source.id != evidence_id or source.kind != kind:
+                raise ValueError(f"Missing {kind} for {evidence_id}")
+
+        for claim in ([self.care] if self.care else []) + self.additionalCare:
+            require(claim.citationId, "Guideline evidence")
+        require(self.approval.citationId, "FDA evidence")
+        for trial in self.trials:
+            require(trial.id, "Study record evidence")
+        if self.burden.evidence:
+            require(self.burden.evidence.id, "CDC evidence")
+        return self
+
+
+class RunRequest(BaseModel):
+    condition: str = Field(min_length=1, max_length=180)
+    countyFips: str | None = Field(default=None, pattern=r"^[0-9]{5}$")
+
+
+class RunView(BaseModel):
+    id: str
+    status: Literal["queued", "running", "completed", "failed"]
+    brief: Brief | None = None

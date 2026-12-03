@@ -1,18 +1,53 @@
-# Agent interview workspace
+# Healthcare strategy briefing
 
-This folder is prepared for the live prompt; it is not a prebuilt solution.
+This workspace is set up for a live build from the healthcare interview prompt. The goal is a browser tool that gives a health system strategy analyst a cited briefing on a condition’s standard of care, treatments in development, and the organizations involved.
 
-## Before the session
+## Start here
 
-1. Free at least 10 GB of disk space. Run `df -h .` to check.
-2. Add one model provider key to the private `.env` file: `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. Codex and Claude Code sign-in does not automatically provide API keys to LangGraph.
-3. Run `./scripts/readiness.sh`.
-4. Open this folder in Codex and Claude Code. Give them separate tasks once the prompt arrives.
+1. Read [AGENTS.md](AGENTS.md) for agent instructions, [PRODUCT.md](PRODUCT.md) for the briefing contract, and the [interview plan](docs/interview-plan.md) for the build sequence, slide, and demo.
+2. Run `./scripts/readiness.sh` to check tools, sign-ins, free disk, and whether the local `.env` has a model key. Codex and Claude Code sign-ins are separate from the application’s provider credentials. The script checks for key presence. A minimal model and embedding request verifies access when building.
+3. Run `uv sync` to install backend dependencies. Use `uv run` for Python commands. Qdrant local mode can store vectors in the ignored `.qdrant/` directory.
 
-## During the session
+## Briefing evaluations
 
-Start by restating the user's problem and success criteria. Ask one agent to build the smallest working backend; ask another to build the polished frontend and review the user flow. Integrate and run locally before adding advanced features. Use the rubric in `docs/interview-plan.md` to choose the next feature. Keep the app on screen and narrate visible behavior, business value, assumptions, and tradeoffs.
+Run `uv run --locked python -m pytest -q tests/test_briefing_evals.py` for offline checks. The [evaluation set](docs/research/condition-briefing-evals.md) contains the evidence, failure examples, and review criteria for seven cases, including a phase 2 treatment falsely described as approved.
 
-## Suggested run path after implementation
+## Run the queued local demo
 
-`uv sync` installs Python dependencies into `.venv`. Use `uv run` for backend and eval commands. A Next.js frontend can be generated in `frontend/` once the actual prompt is known. Qdrant local mode stores vectors in `.qdrant/` and needs no Docker or Qdrant account.
+Install the Python and frontend dependencies and prefetch the local Ollama models.
+
+```bash
+uv sync
+npm --prefix frontend ci
+ollama pull qwen3:4b
+ollama pull nomic-embed-text
+```
+
+With Ollama running, start these in three terminals from the repo root.
+
+```bash
+uv run uvicorn briefing.api:app --host 127.0.0.1 --port 8765 --no-access-log
+uv run python -m briefing.worker
+npm --prefix frontend run dev -- --hostname 127.0.0.1 --port 3000
+```
+
+Open the briefing on local port 3000 and enter **Asthma**. Optionally enter **26163** for a CDC PLACES example. The worker installs the reviewed guideline pack in local Qdrant. To ingest ahead of time, run `uv run python -m briefing.worker --ingest-only` before starting the worker. The optional `?demo=1` scenarios still use their labeled frontend fixtures. See the [design library](docs/design/README.md) for UI references.
+
+## FastAPI contract
+
+- `POST /runs` accepts `{"condition":"adult asthma","countyFips":"26163"}`. The FIPS field is optional. An accepted request returns HTTP 202 with a run ID and a Location header. Only the adult asthma aliases enter the queue.
+- `GET /runs/{id}` returns queued, running, completed, or failed status. A completed response has `brief.sections.standardOfCare`, `emergingTreatments`, `organizationsInvolved`, `regulatoryEvidence`, and `populationBurden`. Evidence entries are keyed by citation ID. The Next.js [run adapter](frontend/lib/run-contract.ts) validates these sections and citation types before the frontend renders the brief. Phase and status filters use the returned shortlist and its documented organization roles.
+- `standardOfCare.status=unavailable` sets an empty claims list. The registry distinguishes a live shortlist, zero eligible matches, outage, and a dated saved fallback. CDC distinguishes available, no coverage, unavailable, and not requested.
+- OpenAPI is served at `/docs` on port 8765. Source endpoints and gaps are documented in the [source integration note](docs/research/adult-asthma-source-integration.md).
+
+### Runtime boundaries
+
+The API and worker share a SQLite queue in `.briefing-state/`. The worker claims jobs under a lease and checkpoints normalized evidence before publishing the completed response. A reclaimed job can reuse its saved evidence. The job runner allows two lease attempts and ignores writes from workers whose claims have expired. Qdrant local mode is owned by one worker process. A replicated deployment needs a shared database and a Qdrant server.
+
+The LangGraph tool call uses local Ollama. The activity drawer labels application-default selection separately when Ollama is unavailable or returns no valid tool call. The brief projects reviewed claims and normalized records through Pydantic and validates citation references before publication. Trial and optional CDC data are fetched live. The FDA indication comes from a reviewed fixed record. The API runs on loopback for the single-user demo.
+
+Set `BRIEFING_STATE_DIR` for a separate local queue and index, or `BRIEFING_API_URL` in the frontend when changing the API origin. Run backend checks with `uv run python -m pytest -q` and frontend checks with `npm --prefix frontend run typecheck`.
+
+## Give Codex this kickoff prompt
+
+> Read AGENTS.md, PRODUCT.md, and docs/interview-plan.md. Implement and verify the first browser-to-briefing slice for U.S. adult asthma. Confirm the model, embeddings, and source paths early. Then follow the plan through the single pitch slide and live-demo rehearsal. Keep the startup commands and verified handoff current so I can direct the build and explain it during the interview.

@@ -1,4 +1,6 @@
 .env
+.env.*
+!.env.example
 .venv/
 node_modules/
 .next/
@@ -6,4 +8,9 @@ __pycache__/
 .pytest_cache/
 .qdrant/
 *.sqlite
+*.sqlite-shm
+*.sqlite-wal
 .DS_Store
+
+.briefing-state/
+*.tsbuildinfo

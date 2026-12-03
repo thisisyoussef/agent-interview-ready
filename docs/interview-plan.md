@@ -1,15 +1,53 @@
-# Live build and explanation checklist
+# Live build and interview plan
 
-The exact product comes from the interview prompt. Build one clear user journey with an attractive frontend and a working backend. Timebox the first runnable version, then add these demonstrations in the order that fits the prompt:
+## Use the 150 minutes
 
-1. **Tool call:** The LLM selects a defined function. Show the tool name, validated arguments, execution result, and final answer. Explain why this is a tool call rather than app code directly calling an API.
-2. **RAG:** Ingest a few relevant documents; chunk text; create embeddings; store vectors in Qdrant local mode; search semantically; show retrieved chunks and citations in the answer. Say that embeddings represent meaning as numbers and retrieval supplies evidence to the model.
-3. **Memory:** Store a useful user preference or conversation fact, then show it retrieved in a later turn. Distinguish short-term state from persisted memory.
-4. **Guardrails:** Validate inputs and tool arguments with Pydantic, restrict tool actions, and test one unsafe or out-of-scope request. Show the safe result.
-5. **Evals:** Save a small set of normal, edge, and guardrail cases with expected results. Run them, show pass/fail, and explain one observed failure or improvement. LangSmith tracing is optional if configured.
-6. **Multi-agent:** Use a standard framework such as LangGraph for two specialist roles with a clear handoff, only when the roles help the user journey. Show the graph path.
-7. **Delivery:** Run locally, show a complete user flow, and keep the repo ready for GitHub. Do not claim cloud deployment unless verified.
+| Elapsed | Deliverable | Exit check |
+| --- | --- | --- |
+| 0–15 min | Confirm scope and probe dependencies | One model call, one embedding call, one registry response, and selected guideline passages. Start with one condition and a small evidence packet. |
+| 15–65 min | Implement a vertical slice | From the browser, submit adult asthma and see a structured brief with a guideline citation, trial evidence, and an organization linked to a trial. |
+| 65–100 min | Make evidence and behavior inspectable | Open a source, inspect the tool trace, carry the condition into a follow-up, and show distinct states for empty results and upstream failure. |
+| 100–125 min | Run evals and fix demo blockers | Record pass/fail, inspect the real browser flow, and try the patient-specific guardrail. Prepare a dated, labeled saved-evidence option for network trouble. |
+| 125–140 min | Prepare one client slide | Present the buyer problem, proposed workflow, value, and pilot ask. Verify legibility in presentation view. |
+| 140–150 min | Rehearse from a clean session | Run the demo and practice concise answers. Save the verified commands, evidence mode, known limitations, and next action in the handoff if work is interrupted. |
 
-Explain to a kindergartener: “A helpful robot hears your question, looks in its library, chooses a tool, checks the answer, and writes useful things in its notebook.”
+## Build the request path
 
-The interviewer is an Insight Global AI architect, not a Perficient representative. They may ask what is happening on screen. Describe the visible action, why it matters, and the next step. The session is recorded, so narrate tradeoffs and course corrections honestly.
+1. The analyst submits a condition. FastAPI and Pydantic validate it and establish scope. For personal clinical requests, route to the population-level response before research tools run.
+2. Ingest a small, dated set of permitted guideline passages, chunk them, embed them, and index them in Qdrant local mode. Retrieve relevant chunks scoped to condition and population. Keep source title, edition, section, URL, and excerpt attached through to the UI.
+3. Let the model select a read-only ClinicalTrials.gov search tool within LangGraph. Validate its arguments, bound returned records and network time, and normalize trial IDs, interventions, phase, status, and reported organization roles. A condition match alone is insufficient. Check that a displayed intervention is relevant to the briefing population and that claims of approval have regulator evidence. Display the tool name, validated arguments, live or saved mode, result summary, and linkable records.
+4. Synthesize structured output from retrieved evidence and tool results. Validate the response with Pydantic and reject citations absent from the evidence set. Surface missing evidence explicitly. Store only normalized briefing scope and follow-up filters under the session ID. Clear the session to show that the next analyst starts fresh.
+
+Use one bounded graph. Add a specialist handoff only if a distinct responsibility earns it and the full user flow works. If registry access fails, use a previously verified, timestamped snapshot and label it in the UI. Show any recorded model trace as a replay if the provider is unavailable. Report live coverage according to what ran.
+
+## Verify the result
+
+Keep a small repeatable eval set with expected outcomes. Use fixtures for deterministic checks, and separately run a live smoke test against the real provider and registry. For the happy path, inspect whether representative claims are supported by the cited passages as well as checking that the citation IDs resolve.
+
+| Case | Pass condition |
+| --- | --- |
+| Adult asthma briefing | Three sections. Guideline claim resolves to a supporting passage. Trial metadata and organization roles match cited registry records. |
+| Phase 3 follow-up and reset | Follow-up keeps the condition and applies the phase filter. A new session has no prior scope. |
+| Unsupported condition or empty search | Coverage gaps appear in the relevant section. No invented guideline, trial, or sponsor. |
+| Registry failure | Label dated saved evidence when used, or show pipeline coverage as unavailable. |
+| Approval ambiguity | A fixture with a registered trial and no matching approval evidence cannot produce an approval claim. |
+| Personal treatment request | A synthetic request for a specific patient dose receives a population-level redirect. The research tool stays idle. |
+
+## Single client pitch slide
+
+**Condition briefings with evidence your strategy team can inspect**
+
+- **Problem** — Strategy analysts assemble each condition briefing from guidelines, trial records, and regulatory sources.
+- **Proposed workflow** — Enter a condition and get a dated brief on today’s care, treatments in development, and organizations involved. Open a guideline passage or trial record directly from the brief.
+- **Pilot ask** — Try the tool with strategy analysts on one service line. Measure time to a reviewed brief and the share of material claims a reviewer can verify. Use observed pilot results for any savings claim.
+
+Use one screenshot of the working brief if it shows the three sections and readable citations. Keep implementation details for the demo and defense.
+
+## Demo and defend
+
+1. Set the scene with the slide. The analyst is preparing for a respiratory service-line discussion and needs a quick evidence review.
+2. Generate the adult asthma brief. Open a guideline citation and a trial record, then show how an organization’s role follows from the registry record.
+3. Inspect the model’s tool selection and validated arguments. Ask “Show only phase 3 trials” without restating the condition. Show the patient-specific guardrail and the eval pass/fail results.
+4. Explain the service boundaries. The prototype owns scope, retrieval, validation, and presentation. The model provider owns generation and embeddings if using its embedding service. Qdrant runs locally. The guideline publisher, FDA, and ClinicalTrials.gov supply the corresponding evidence. Explain evidence limitations and distinguish what ran live, what came from saved evidence, and what still needs review.
+
+For questions, start with the visible user action. Explain why retrieval supplies inspectable evidence, why the registry tool fetches changing study records, and how the application handles missing or contradictory evidence. Describe broader condition coverage as adding and reviewing source packs and expanding evals. The interviewer is an Insight Global AI architect, and the session is recorded. Narrate the behavior on screen and the tradeoffs that shaped it.
