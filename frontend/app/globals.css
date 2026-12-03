@@ -112,6 +112,8 @@ td time { white-space: nowrap; }
 .activity summary { cursor: pointer; font-weight: 650; color: var(--violet); }
 .activity summary svg { vertical-align: text-bottom; }
 .activity dl, .activity-records { margin-top: 9px; }
+.activity-heading { margin-top: 14px; }
+.call-failed { color: var(--error); }
 .activity-records { display: flex; gap: 6px; flex-wrap: wrap; }
 .evidence-panel { position: sticky; top: 14px; overflow-wrap: anywhere; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .panel-heading { padding: 9px 12px; background: var(--lavender); border-radius: var(--radius) var(--radius) 0 0; color: var(--violet); font-weight: 750; }

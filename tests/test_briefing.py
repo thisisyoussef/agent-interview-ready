@@ -56,7 +56,7 @@ def test_missing_guidance_is_explicit_and_other_sections_survive(monkeypatch):
 
     monkeypatch.setattr("briefing.workflow.search_clinical_trials", search)
     monkeypatch.setattr("briefing.workflow.select_search", lambda: (
-        SearchArgs(condition="Asthma", population="adult-inclusive"), "default",
+        SearchArgs(condition="Asthma", population="adult-inclusive"), "failed",
     ))
     brief = build_workflow(MissingIndex(), lambda: None, lambda _: True).invoke({"checkpoint": None})["brief"]
     assert brief.sections.standardOfCare.status == "unavailable"

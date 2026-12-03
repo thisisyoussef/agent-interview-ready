@@ -4,11 +4,13 @@ from typing import Callable, Literal, TypedDict
 
 import httpx
 from langgraph.graph import END, START, StateGraph
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field
 
 from briefing.burden import county_burden
-from briefing.contracts import Brief, Burden, CareClaim, Evidence, RegistryResult, ResearchActivity, SearchArgs
-from briefing.evidence import GuidelineIndex, approval_evidence, ollama_url
+from briefing.contracts import (
+    Brief, Burden, CareClaim, Evidence, Operation, OperationOutcome, RegistryResult, ResearchActivity, SearchArgs,
+)
+from briefing.evidence import EmbeddingFailed, EmptyEmbeddings, GuidelineIndex, approval_evidence, ollama_url
 from briefing.registry import search_clinical_trials, study_evidence
 
 TOOL = "search_clinical_trials"
@@ -20,6 +22,7 @@ class Checkpoint(BaseModel):
     arguments: SearchArgs
     selection: Literal["model", "default"]
     burden: Burden = Burden(status="not_requested")
+    outcomes: dict[Operation, OperationOutcome] = Field(default_factory=dict)
 
 
 class State(TypedDict, total=False):
@@ -27,7 +30,7 @@ class State(TypedDict, total=False):
     brief: Brief
 
 
-def select_search() -> tuple[SearchArgs, Literal["model", "default"]]:
+def select_search() -> tuple[SearchArgs, OperationOutcome]:
     arguments = SearchArgs(condition="Asthma", population="adult-inclusive")
     try:
         response = httpx.post(f"{ollama_url()}/api/chat", timeout=35, json={
@@ -53,12 +56,15 @@ def select_search() -> tuple[SearchArgs, Literal["model", "default"]]:
             }}],
         })
         response.raise_for_status()
-        calls = response.json()["message"].get("tool_calls", [])
-        if len(calls) == 1 and calls[0]["function"]["name"] == TOOL:
-            return SearchArgs.model_validate(calls[0]["function"]["arguments"]), "model"
-    except (httpx.HTTPError, KeyError, TypeError, ValueError):
-        pass
-    return arguments, "default"
+        message = response.json()["message"]
+        calls = message.get("tool_calls", [])
+        if calls == [] or calls is None:
+            return arguments, "empty"
+        if not isinstance(calls, list) or len(calls) != 1 or calls[0]["function"]["name"] != TOOL:
+            return arguments, "failed"
+        return SearchArgs.model_validate(calls[0]["function"]["arguments"]), "available"
+    except (httpx.HTTPError, httpx.InvalidURL, AttributeError, KeyError, TypeError, ValueError):
+        return arguments, "failed"
 
 
 def build_workflow(index: GuidelineIndex, saved: Callable[[], RegistryResult | None],
@@ -66,24 +72,42 @@ def build_workflow(index: GuidelineIndex, saved: Callable[[], RegistryResult | N
     def collect(state: State):
         if state.get("checkpoint"):
             return {}
+        outcomes: dict[Operation, OperationOutcome] = {}
+        guideline = []
         try:
             guideline = index.retrieve()
-        except (httpx.HTTPError, KeyError, ValueError, RuntimeError):
-            guideline = []
-        arguments, selection = select_search()
+        except EmptyEmbeddings:
+            outcomes.update(queryEmbedding="empty", guidelineSearch="skipped")
+        except EmbeddingFailed:
+            outcomes.update(queryEmbedding="failed", guidelineSearch="skipped")
+        except (KeyError, ValueError, RuntimeError, TypeError):
+            outcomes.update(queryEmbedding="available", guidelineSearch="failed")
+        else:
+            outcomes.update(queryEmbedding="available", guidelineSearch="available" if guideline else "empty")
+
+        arguments, tool_outcome = select_search()
+        outcomes["toolSelection"] = tool_outcome
         try:
             registry = search_clinical_trials(arguments)
-        except (httpx.HTTPError, KeyError, TypeError, ValueError, ValidationError):
-            previous = saved()
-            now = datetime.now(timezone.utc)
-            registry = (
-                previous.model_copy(update={"mode": "saved"})
-                if previous and now - previous.retrievedAt <= timedelta(days=7)
-                else RegistryResult(trials=[], retrievedAt=now, mode="unavailable")
+        except httpx.HTTPError:
+            registry = RegistryResult(
+                trials=[], retrievedAt=datetime.now(timezone.utc), mode="unavailable",
+                outcomes={"phase3Search": "failed", "phase2Search": "failed", "registryVersion": "skipped"},
             )
+        outcomes.update(registry.outcomes)
+        if registry.mode == "unavailable":
+            previous = saved()
+            if previous and datetime.now(timezone.utc) - previous.retrievedAt <= timedelta(days=7):
+                registry = previous.model_copy(update={"mode": "saved", "outcomes": registry.outcomes})
+
+        burden = county_burden(county_fips)
+        outcomes["countyEstimate"] = {
+            "available": "available", "no_coverage": "empty", "unavailable": "failed", "not_requested": "skipped",
+        }[burden.status]
         checkpoint = Checkpoint(
-            guideline=guideline, registry=registry, arguments=arguments, selection=selection,
-            burden=county_burden(county_fips),
+            guideline=guideline, registry=registry, arguments=arguments,
+            selection="model" if tool_outcome == "available" else "default",
+            burden=burden, outcomes=outcomes,
         )
         if not persist(checkpoint.model_dump_json()):
             raise RuntimeError("Run lease expired before evidence could be saved")
@@ -107,6 +131,8 @@ def build_workflow(index: GuidelineIndex, saved: Callable[[], RegistryResult | N
                 status = "fallback"
             case "unavailable":
                 status = "outage"
+            case "partial":
+                status = "partial"
             case _:
                 status = "live" if registry.trials else "no_matches"
         return {"brief": Brief(
@@ -117,6 +143,7 @@ def build_workflow(index: GuidelineIndex, saved: Callable[[], RegistryResult | N
             activity=ResearchActivity(
                 tool=TOOL, selection=checkpoint.selection, arguments=checkpoint.arguments,
                 candidates=registry.candidates, registryProcessedAt=registry.registryProcessedAt,
+                outcomes=checkpoint.outcomes,
             ),
         )}
 

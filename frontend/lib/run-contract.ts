@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Run } from "./briefing";
+import { researchOperations, type Run } from "./briefing";
 
 export const runId = z.uuid();
 const timestamp = z.iso.datetime({ offset: true });
@@ -29,12 +29,12 @@ const trial = z.object({
 });
 const sectionContract = z.object({
   standardOfCare: z.object({
-    status: z.enum(["available", "unavailable"]),
+    status: z.enum(["available", "insufficient_evidence", "unavailable"]),
     claims: z.array(claim),
     note: z.string(),
   }),
   emergingTreatments: z.object({
-    status: z.enum(["live", "no_matches", "outage", "fallback"]),
+    status: z.enum(["live", "partial", "no_matches", "outage", "fallback"]),
     scope: z.string(),
     studies: z.array(trial),
   }),
@@ -76,14 +76,14 @@ const run = z.object({
       arguments: z.object({ condition: z.string(), population: z.string() }),
       candidates: z.number(),
       registryProcessedAt: z.string().nullable(),
+      outcomes: z.partialRecord(z.enum(researchOperations), z.enum(["available", "empty", "failed", "skipped"])).optional(),
     }),
   }).nullable(),
 });
 
 export function parseRun(payload: unknown): Run {
   const { id, status, brief } = run.parse(payload);
-  if (status !== "completed") return { id, status, brief: null };
-  if (!brief) throw new Error("Completed briefing is missing its result");
+  if (status !== "completed" || !brief) return { id, status, brief: null };
 
   const { standardOfCare, emergingTreatments, organizationsInvolved, regulatoryEvidence, populationBurden } = brief.sections;
   const { evidence } = brief;
@@ -105,6 +105,7 @@ export function parseRun(payload: unknown): Run {
       care: standardOfCare.claims[0] ?? null,
       additionalCare: standardOfCare.claims.slice(1),
       careNote: standardOfCare.note,
+      careStatus: standardOfCare.status,
       approval: regulatoryEvidence,
       registry: emergingTreatments.status,
       trialScope: emergingTreatments.scope,

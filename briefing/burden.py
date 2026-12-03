@@ -26,7 +26,9 @@ def county_burden(fips: str | None) -> Burden:
         if len(rows) != 1:
             raise ValueError("Expected a single county estimate in the pinned release")
         row = rows[0]
-        if not row.get("data_value"):
+        if not isinstance(row, dict):
+            raise ValueError("Invalid county estimate")
+        if row.get("data_value") in (None, ""):
             return Burden(status="no_coverage", fips=fips, reason=row.get("data_value_footnote") or "CDC did not publish an estimate.")
         estimate = float(row["data_value"])
         low = float(row["low_confidence_limit"])

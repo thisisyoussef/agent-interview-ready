@@ -3,10 +3,18 @@
 import { useEffect, useRef, useState, useTransition, type FormEvent, type MouseEvent, type ReactNode } from "react";
 import { ArrowRight, BookOpen, Building2, CircleAlert, FileText, FlaskConical, Layers3, Search, X } from "lucide-react";
 import { generateAdultAsthmaBrief, readBriefing, startBriefing } from "../app/actions";
-import { displayDate, isPersonalRequest, organizationsFor, readFollowUp, trialPhases, type Brief, type Scenario } from "../lib/briefing";
+import { displayDate, isPersonalRequest, organizationsFor, readFollowUp, researchOperations, trialPhases, type Brief, type ResearchOperation, type ResearchOutcome, type Scenario } from "../lib/briefing";
 import { EvidencePanel } from "./evidence-panel";
 
-type EntryNotice = "unsupported" | "empty" | "error" | null;
+type RunProblem = "submission" | "status" | "waiting" | "result";
+type EntryNotice = "unsupported" | "empty" | RunProblem | null;
+
+const runProblems: Record<RunProblem, string> = {
+  submission: "The briefing request couldn’t be confirmed.",
+  status: "The briefing status couldn’t be checked.",
+  waiting: "The briefing is still running.",
+  result: "The briefing run ended without a result.",
+};
 
 const scenarios: { value: Scenario; label: string }[] = [
   { value: "saved", label: "Saved records" },
@@ -15,6 +23,36 @@ const scenarios: { value: Scenario; label: string }[] = [
   { value: "fallback", label: "Registry outage with saved records" },
   { value: "error", label: "Brief request fails" },
 ];
+
+const researchLabels: Record<ResearchOperation, string> = {
+  queryEmbedding: "Ollama · Guideline query embedding",
+  guidelineSearch: "Qdrant · Guideline search",
+  toolSelection: "Ollama · Trial tool selection",
+  phase3Search: "ClinicalTrials.gov · Phase 3 search",
+  phase2Search: "ClinicalTrials.gov · Phase 2 search",
+  registryVersion: "ClinicalTrials.gov · Processing timestamp",
+  countyEstimate: "CDC PLACES · County estimate",
+};
+
+const emptyResults: Record<ResearchOperation, string> = {
+  queryEmbedding: "No embedding returned",
+  guidelineSearch: "No usable guideline passages",
+  toolSelection: "No tool call returned",
+  phase3Search: "No eligible studies",
+  phase2Search: "No eligible studies",
+  registryVersion: "No timestamp returned",
+  countyEstimate: "No estimate published",
+};
+
+function researchResult(operation: ResearchOperation, outcome: ResearchOutcome) {
+  if (outcome === "empty") return emptyResults[operation];
+  if (outcome === "skipped") {
+    if (operation === "countyEstimate") return "County estimate not requested";
+    if (operation === "guidelineSearch") return "Search skipped because no query embedding was available";
+    return "Call did not run";
+  }
+  return outcome === "failed" ? "Couldn’t complete" : "Completed";
+}
 
 export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean }) {
   const [brief, setBrief] = useState<Brief | null>(null);
@@ -32,6 +70,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
   const [runStage, setRunStage] = useState("");
   const [resumeRun, setResumeRun] = useState<string | null>(null);
   const origin = useRef<HTMLButtonElement>(null);
+  const researchActivity = useRef<HTMLDetailsElement>(null);
   const entryField = useRef<HTMLInputElement>(null);
   const phaseSelect = useRef<HTMLSelectElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
@@ -60,6 +99,13 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
   const watch = trials.find(trial => trialPhases(trial).includes("3") && trial.results === "No results posted");
   const available = brief?.registry !== "outage";
   const snapshotVisible = brief?.registry === "saved" || brief?.registry === "fallback";
+  const registryNeedsRetry = brief?.registry === "outage" || brief?.registry === "fallback" || brief?.registry === "partial";
+  const outcomes = brief?.activity?.outcomes;
+  const runNotice = notice && notice !== "unsupported" && notice !== "empty" ? runProblems[notice] : null;
+  const hasCallIssue = Object.values(outcomes ?? {}).includes("failed") || outcomes?.queryEmbedding === "empty";
+  const failedPhases = ([
+    ["phase3Search", "Phase 3"], ["phase2Search", "Phase 2"],
+  ] as const).filter(([operation]) => outcomes?.[operation] === "failed").map(([, label]) => label).join(" and ");
 
   function resetFilters() {
     setPhase("");
@@ -85,18 +131,24 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
     setNotice(null);
     setRedirect(false);
     startTransition(async () => {
+      let failedStep: RunProblem = existingId ? "status" : "submission";
       try {
         let result: Brief | null;
         if (showScenarios) {
+          failedStep = "result";
           result = await generateAdultAsthmaBrief(next);
         } else {
           setRunStage("Queueing briefing…");
           let run = existingId ? await readBriefing(existingId) : await startBriefing(countyFips);
           setResumeRun(run.id);
+          failedStep = "status";
           const deadline = Date.now() + 120_000;
           while (run.status === "queued" || run.status === "running") {
             setRunStage(run.status === "queued" ? "Briefing queued…" : "Gathering guidelines and live trial records…");
-            if (Date.now() >= deadline) throw new Error("Briefing still pending");
+            if (Date.now() >= deadline) {
+              setNotice("waiting");
+              return;
+            }
             await new Promise(resolve => setTimeout(resolve, 750));
             run = await readBriefing(run.id);
           }
@@ -104,7 +156,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
           result = run.brief;
         }
         if (!result) {
-          setNotice("error");
+          setNotice("result");
           return;
         }
         setCondition("");
@@ -112,14 +164,20 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
         if (refineExisting && selected && !result.evidence[selected.id]) setSelectedId(null);
         setBrief(result);
         if (refineExisting && status && !result.trials.some(trial => trial.status === status)) setStatus("");
-        if (refineExisting) requestAnimationFrame(() => phaseSelect.current?.focus());
+        if (refineExisting) requestAnimationFrame(() => title.current?.focus());
       } catch {
-        setNotice("error");
+        setNotice(failedStep);
       } finally {
         setRunStage("");
       }
     });
   }
+
+  function retryBriefing() {
+    load("saved", true, resumeRun ?? undefined);
+  }
+
+  const retryLabel = pending ? runStage || "Refreshing briefing…" : resumeRun ? "Check briefing status" : "Refresh briefing";
 
   function submitCondition(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -229,7 +287,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
           {notice === "unsupported" && <Notice>Guideline coverage is available for adult asthma.
             <button type="button" className="button secondary" onClick={() => load(scenario)}>Use adult asthma</button>
           </Notice>}
-          {notice === "error" && <Notice tone="error">The brief couldn’t load.
+          {runNotice && <Notice tone={notice === "waiting" ? "neutral" : "error"}>{runNotice}
             <button type="button" className="button secondary" disabled={pending} onClick={() => load(scenario, false, resumeRun ?? undefined)}>{resumeRun ? "Check briefing status" : "Try again"}</button>
           </Notice>}
           {showScenarios && <div className="demo-controls"><label htmlFor="demo">Simulated scenario</label>
@@ -265,13 +323,26 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
 
           <div className={"workspace" + (selected ? " inspecting" : "")}>
             <div className="brief-content">
+              {runNotice && <Notice tone={notice === "waiting" ? "neutral" : "error"}>
+                <strong>{runNotice}</strong>
+                <p>The previous briefing is still available.</p>
+                <button type="button" className="button secondary" disabled={pending} onClick={retryBriefing}>{retryLabel}</button>
+              </Notice>}
+              {hasCallIssue && !registryNeedsRetry && !notice && <Notice tone="error">
+                <strong>Some research calls couldn’t provide results.</strong>
+                <p>The available evidence is shown below. <a href="#research-activity" onClick={() => researchActivity.current?.setAttribute("open", "")}>Review call outcomes</a>.</p>
+                <button type="button" className="button secondary" disabled={pending} onClick={retryBriefing}>{retryLabel}</button>
+              </Notice>}
               <section className="surface glance" aria-labelledby="glance-title">
                 <div className="section-heading"><span className="icon-tile"><FileText size={18} aria-hidden="true" /></span><h2 id="glance-title">At a glance</h2></div>
                 <div id="care" className="takeaway"><h3>Current care</h3><div>
                   {brief.care ? <>
                     <p>{brief.care.text}</p>
                     {citation(brief.care.citationId, "View guideline evidence")}
-                  </> : <Notice>{brief.careNote ?? "Guideline evidence is unavailable for this run."}</Notice>}
+                  </> : <Notice tone={brief.careStatus === "unavailable" ? "error" : "neutral"}>
+                    <strong>{brief.careStatus === "insufficient_evidence" ? "Insufficient guideline evidence" : "Current care unavailable"}</strong>
+                    <p>{brief.careNote ?? "Guideline evidence is unavailable for this run."}</p>
+                  </Notice>}
                   {brief.care && <p className="supporting gap-note">{brief.careNote ?? "The guideline covers selected topics."} Local treatment patterns are outside scope.</p>}
                   {brief.additionalCare && brief.additionalCare.length > 0 && <details className="care-details">
                     <summary>More guideline findings</summary>
@@ -311,12 +382,13 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
                 <div className="section-heading"><span className="icon-tile"><FlaskConical size={18} aria-hidden="true" /></span><div>
                   <h2>Treatments in development</h2><p className="supporting">Trial search scope · {brief.trialScope ?? "Includes international studies"}</p>
                 </div></div>
-                {brief.registry === "outage" || brief.registry === "fallback" ? <Notice tone="error">
-                  <strong>The trial registry is unavailable.</strong>
+                {registryNeedsRetry ? <Notice tone="error">
+                  <strong>{brief.registry === "partial" ? "Trial results are incomplete." : "Live trial evidence is unavailable."}</strong>
+                  {failedPhases && <p>The {failedPhases} {failedPhases.includes(" and ") ? "searches couldn’t complete." : "search couldn’t complete."}</p>}
+                  {brief.registry === "partial" && <p>Showing studies returned by the completed search.</p>}
                   {snapshotVisible && <p>Showing saved records from {displayDate(brief.snapshotDate)}.</p>}
-                  <button type="button" className="button secondary" disabled={pending} onClick={() => load("saved", true, resumeRun ?? undefined)}>{pending ? runStage || "Retrying…" : resumeRun ? "Check briefing status" : "Retry trial search"}</button>
+                  {!notice && <button type="button" className="button secondary" disabled={pending} onClick={retryBriefing}>{retryLabel}</button>}
                 </Notice> : snapshotVisible && <p className="supporting">Saved records from {displayDate(brief.snapshotDate)}.</p>}
-                {notice === "error" && <Notice tone="error">The trial shortlist couldn’t reload. Retry the search to try again.</Notice>}
 
                 <div className="filters">
                   <label htmlFor="trial-phase">Phase<select id="trial-phase" ref={phaseSelect} value={phase} onChange={event => changeFilters(event.target.value, status)}>
@@ -331,7 +403,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
                   {phase && <button type="button" className="chip" aria-label="Clear phase filter" onClick={() => { changeFilters("", status); phaseSelect.current?.focus(); }}>Phase {phase} <X size={13} aria-hidden="true" /></button>}
                   {status && <button type="button" className="chip" aria-label="Clear registry status filter" onClick={() => { changeFilters(phase, ""); phaseSelect.current?.focus(); }}>{status} <X size={13} aria-hidden="true" /></button>}
                 </div>}
-                {available && !trials.length && <Notice><strong>No matching trials.</strong>
+                {available && !trials.length && <Notice><strong>{brief.registry === "partial" ? "No matching studies in the available results." : "No matching trials."}</strong>
                   <p>{brief.registry === "empty" ? "The simulated registry search completed with zero records." : brief.registry === "no_matches" ? "The live search returned no eligible studies for the shortlist." : "No study in the shortlist matches these filters."}</p>
                 </Notice>}
                 {trials.length > 0 && <>
@@ -365,7 +437,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
                 </div></div>
                 {organizations.length ? <ul className="organization-list">{organizations.map(org => <li key={org.name}>
                   <h3>{org.name}</h3>{org.roles.map(({ role, trialId }) => <p key={role + trialId}>{role} {citation(trialId, trialId, "record")}</p>)}
-                </li>)}</ul> : <p className="supporting">No organization roles are available for the studies shown.</p>}
+                </li>)}</ul> : <p className="supporting">{available ? "No organization roles are available for the studies shown." : "Organization roles are unavailable because live trial evidence couldn’t be retrieved."}</p>}
               </section>
 
               {brief.burden && brief.burden.status !== "not_requested" && <section className="surface detail-section">
@@ -373,14 +445,17 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
                 {brief.burden.status === "available" && brief.burden.evidence ? <>
                   <p>{brief.burden.location} · {brief.burden.year} modeled adult asthma prevalence: {brief.burden.prevalence}% (95% CI {brief.burden.lower95}–{brief.burden.upper95}%).</p>
                   {citation(brief.burden.evidence.id, "View CDC evidence")}
-                </> : <Notice>{brief.burden.reason}</Notice>}
+                </> : <Notice tone={brief.burden.status === "unavailable" ? "error" : "neutral"}>
+                  <strong>{brief.burden.status === "unavailable" ? "County estimate unavailable" : "No county estimate published"}</strong>
+                  <p>{brief.burden.reason}</p>
+                </Notice>}
               </section>}
 
-              <details className="surface activity">
+              <details className="surface activity" id="research-activity" ref={researchActivity}>
                 <summary><BookOpen size={17} aria-hidden="true" /> View research activity</summary>
                 <dl className="evidence-fields">
                   <div><dt>Source</dt><dd>ClinicalTrials.gov</dd></div>
-                  <div><dt>Evidence mode</dt><dd>{snapshotVisible ? "Saved records" : brief.registry === "outage" && brief.activity ? "Registry unavailable" : brief.activity ? "Live search" : "Simulated registry response"}</dd></div>
+                  <div><dt>Evidence mode</dt><dd>{snapshotVisible ? "Saved records" : brief.registry === "outage" && brief.activity ? "Registry unavailable" : brief.registry === "partial" ? "Partial live search" : brief.activity ? "Live search" : "Simulated registry response"}</dd></div>
                   <div><dt>Briefing scope</dt><dd>Asthma · Adults · International trial records</dd></div>
                   {brief.activity && <>
                     <div><dt>Tool</dt><dd>{brief.activity.tool}</dd></div>
@@ -390,6 +465,20 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
                   </>}
                   <div><dt>Result</dt><dd>{available ? brief.trials.length + " shortlist records" + (brief.activity ? " from " + brief.activity.candidates + " candidates" : "") : "Registry unavailable"}</dd></div>
                 </dl>
+                {outcomes && Object.keys(outcomes).length > 0 && <>
+                  <h3 className="activity-heading">Research calls</h3>
+                  <dl className="evidence-fields">
+                    {researchOperations.map(operation => {
+                      const outcome = outcomes[operation];
+                      if (!outcome) return null;
+                      return <div key={operation}>
+                        <dt>{researchLabels[operation]}</dt>
+                        <dd className={outcome === "failed" ? "call-failed" : undefined}>{researchResult(operation, outcome)}</dd>
+                      </div>;
+                    })}
+                    <div><dt>FDA · Regulatory evidence</dt><dd>Reviewed record used</dd></div>
+                  </dl>
+                </>}
                 <div className="activity-records">{brief.trials.map(trial => <span key={trial.id}>{citation(trial.id, trial.id, "record")}</span>)}</div>
               </details>
             </div>
