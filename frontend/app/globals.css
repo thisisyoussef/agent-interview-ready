@@ -113,6 +113,9 @@ td time { white-space: nowrap; }
 .activity summary svg { vertical-align: text-bottom; }
 .activity dl, .activity-records { margin-top: 9px; }
 .activity-records { display: flex; gap: 6px; flex-wrap: wrap; }
+.filter-activity { border-top: 1px solid var(--line); margin-top: 4px; padding: 8px 0 0; }
+.filter-activity > a { display: inline-block; margin-top: 8px; font-size: 13px; }
+#research-activity { scroll-margin-top: 16px; }
 .evidence-panel { position: sticky; top: 14px; overflow-wrap: anywhere; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .panel-heading { padding: 9px 12px; background: var(--lavender); border-radius: var(--radius) var(--radius) 0 0; color: var(--violet); font-weight: 750; }
 .panel-heading span, .source-link { display: inline-flex; align-items: center; gap: 6px; }

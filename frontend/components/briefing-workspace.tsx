@@ -7,6 +7,14 @@ import { displayDate, isPersonalRequest, organizationsFor, readFollowUp, trialPh
 import { EvidencePanel } from "./evidence-panel";
 
 type EntryNotice = "unsupported" | "empty" | "error" | null;
+type FollowUpKind = ReturnType<typeof readFollowUp>["kind"];
+
+const followUpInterpretations: Record<FollowUpKind, string> = {
+  phase: "Filter studies by phase",
+  clear: "Clear phase and registry status filters",
+  redirect: "Individual treatment question redirected to the population overview",
+  unknown: "No supported filter command matched",
+};
 
 const scenarios: { value: Scenario; label: string }[] = [
   { value: "saved", label: "Saved records" },
@@ -26,6 +34,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
   const [notice, setNotice] = useState<EntryNotice>(null);
   const [redirect, setRedirect] = useState(false);
   const [feedback, setFeedback] = useState("");
+  const [followUpKind, setFollowUpKind] = useState<FollowUpKind | null>(null);
   const [scenario, setScenario] = useState<Scenario>("saved");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -36,6 +45,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
   const phaseSelect = useRef<HTMLSelectElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const redirectHeading = useRef<HTMLHeadingElement>(null);
+  const researchActivity = useRef<HTMLDetailsElement>(null);
   const focusAfterRequest = useRef(false);
 
   useEffect(() => {
@@ -65,6 +75,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
     setPhase("");
     setStatus("");
     setFeedback("");
+    setFollowUpKind(null);
   }
 
   function startOver() {
@@ -111,6 +122,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
         focusAfterRequest.current = !refineExisting;
         if (refineExisting && selected && !result.evidence[selected.id]) setSelectedId(null);
         setBrief(result);
+        setFollowUpKind(null);
         if (refineExisting && status && !result.trials.some(trial => trial.status === status)) setStatus("");
         if (refineExisting) requestAnimationFrame(() => phaseSelect.current?.focus());
       } catch {
@@ -164,18 +176,21 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
     setPhase(nextPhase);
     setStatus(nextStatus);
     setFeedback("");
+    setFollowUpKind(null);
   }
 
   function submitFollowUp(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const result = readFollowUp(followUp);
     setFollowUp("");
+    setFeedback("");
     switch (result.kind) {
       case "redirect": setRedirect(true); break;
       case "clear": changeFilters("", ""); setFeedback("Trial filters cleared."); break;
       case "phase": changeFilters(result.phase, status); setFeedback("Phase " + result.phase + " applied to adult asthma."); break;
       default: setFeedback("Try “Show only phase 3 trials” or “Clear filters.”");
     }
+    setFollowUpKind(result.kind);
   }
 
   function citation(id: string, label: string, style = "") {
@@ -305,6 +320,17 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
                   }}>Show only phase 3 trials</button>
                 </div>
                 {feedback && <p className="supporting" role="status">{feedback}</p>}
+                {followUpKind && <details className="activity filter-activity">
+                  <summary>View filter activity</summary>
+                  <dl className="evidence-fields">
+                    <div><dt>Interpretation</dt><dd>{followUpInterpretations[followUpKind]}</dd></div>
+                    <div><dt>Execution</dt><dd>The browser matches the command using preset rules and reuses the adult asthma shortlist.</dd></div>
+                    <div><dt>Active filters</dt><dd>{phase ? `Phase ${phase}` : "All phases"} · {status || "All registry statuses"}</dd></div>
+                    <div><dt>Result</dt><dd>{followUpKind === "redirect" || followUpKind === "unknown" ? "No filter change. " : ""}{available ? `${trials.length} of ${brief.trials.length} shortlist studies shown. Organization roles follow the displayed studies.` : "The trial shortlist is unavailable."}</dd></div>
+                    <div><dt>Model and tool calls</dt><dd>0 model calls · 0 tool calls for this follow-up</dd></div>
+                  </dl>
+                  <a href="#research-activity" onClick={() => { if (researchActivity.current) researchActivity.current.open = true; }}>View original research activity</a>
+                </details>}
               </form>
 
               <section id="pipeline" className="surface detail-section">
@@ -376,7 +402,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
                 </> : <Notice>{brief.burden.reason}</Notice>}
               </section>}
 
-              <details className="surface activity">
+              <details id="research-activity" ref={researchActivity} className="surface activity">
                 <summary><BookOpen size={17} aria-hidden="true" /> View research activity</summary>
                 <dl className="evidence-fields">
                   <div><dt>Source</dt><dd>ClinicalTrials.gov</dd></div>
