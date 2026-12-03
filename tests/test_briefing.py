@@ -103,7 +103,7 @@ def test_workflow_reports_work_at_execution_boundaries_and_skips_saved_steps(mon
 
     def select():
         assert events[-1] == "prepare_trial_search"
-        return SearchArgs(condition="Asthma", population="adult-inclusive"), "default"
+        return SearchArgs(condition="Asthma", population="adult-inclusive"), "empty"
 
     def search(_):
         assert events[-1] == "trial_search"
