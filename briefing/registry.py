@@ -119,8 +119,10 @@ def search_clinical_trials(arguments: SearchArgs, profile: ConditionProfile = PR
     registry_timestamp = None
     candidates = 0
     outcomes: dict[Operation, OperationOutcome] = {}
-    with httpx.Client(timeout=8, follow_redirects=True) as client:
+    studies_timeout, version_timeout = 8, 3
+    with httpx.Client(timeout=studies_timeout, follow_redirects=True) as client:
         for phase, operation in phases.items():
+            shortlist_limit = 2 if phase == "NA" else PER_PHASE
             params = {
                 "query.cond": arguments.condition,
                 "filter.advanced": f"AREA[StudyType]INTERVENTIONAL AND AREA[StdAge]ADULT AND AREA[Phase]{phase}",
@@ -132,8 +134,12 @@ def search_clinical_trials(arguments: SearchArgs, profile: ConditionProfile = PR
                 selected, selected_names, has_eligible, page_count = call_source(
                     f"clinicaltrials.studies.{phase.lower()}",
                     lambda: client.get(f"{BASE}/studies", params=params),
-                    lambda response: select_studies(response, rows, seen_interventions, profile,
-                                                    2 if phase == "NA" else PER_PHASE),
+                    lambda response: select_studies(response, rows, seen_interventions, profile, shortlist_limit),
+                    timeout_seconds=studies_timeout,
+                    inputs={"phase": phase, "page_size": PAGE_SIZE, "shortlist_limit": shortlist_limit},
+                    summarize=lambda page: {
+                        "candidate_count": page[3], "has_eligible_study": page[2], "selected_count": len(page[0]),
+                    },
                 )
             except (httpx.HTTPError, ValueError):
                 outcomes[operation] = "failed"
@@ -147,8 +153,10 @@ def search_clinical_trials(arguments: SearchArgs, profile: ConditionProfile = PR
         try:
             registry_timestamp = call_source(
                 "clinicaltrials.version",
-                lambda: client.get(f"{BASE}/version", timeout=3),
+                lambda: client.get(f"{BASE}/version", timeout=version_timeout),
                 decode_version,
+                timeout_seconds=version_timeout,
+                summarize=lambda _: {"registry_timestamp_present": True},
             )
         except EmptySourceResponse:
             outcomes["registryVersion"] = "empty"

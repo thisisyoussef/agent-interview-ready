@@ -3,8 +3,9 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Condition briefing",
+  title: "Scopeleaf · Condition briefings",
   description: "Evidence-backed condition briefings for health system strategy.",
+  icons: { icon: { url: "/scopeleaf.svg", type: "image/svg+xml", sizes: "any" } },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

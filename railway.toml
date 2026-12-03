@@ -1,8 +1,0 @@
-[build]
-builder = "DOCKERFILE"
-
-[deploy]
-healthcheckPath = "/health"
-healthcheckTimeout = 900
-numReplicas = 1
-restartPolicyType = "ON_FAILURE"

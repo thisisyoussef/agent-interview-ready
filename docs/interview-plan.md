@@ -37,11 +37,13 @@ Keep a small repeatable eval set with expected outcomes. Use fixtures for determ
 
 ## Single client pitch slide
 
-**Condition briefings with evidence your strategy team can inspect**
+**Scopeleaf | Condition briefings for Alder Reach Health**
+
+Alder Reach Health is a fictional regional health system. Its strategy team is preparing for a respiratory service-line planning discussion and needs a briefing its clinical reviewers can verify.
 
 - **Problem** — Strategy analysts assemble each condition briefing from guidelines, trial records, and regulatory sources.
 - **Proposed workflow** — Enter a condition and get a dated brief on today’s care, treatments in development, and organizations involved. Open a guideline passage or trial record directly from the brief.
-- **Pilot ask** — Try the tool with strategy analysts on one service line. Measure time to a reviewed brief and the share of material claims a reviewer can verify. Use observed pilot results for any savings claim.
+- **Pilot ask** — Start with Alder Reach Health’s respiratory service line. Measure time to a reviewed brief and the share of material claims a reviewer can verify. Use observed pilot results for any savings claim.
 
 Use one screenshot of the working brief if it shows the three sections and readable citations. Keep implementation details for the demo and defense.
 
@@ -49,7 +51,7 @@ Use one screenshot of the working brief if it shows the three sections and reada
 
 1. Set the scene with the slide. The analyst is preparing for a respiratory service-line discussion and needs a quick evidence review.
 2. Generate the adult asthma brief. Open a guideline citation and a trial record, then show how an organization’s role follows from the registry record.
-3. Inspect the model’s tool selection and validated arguments. Ask “Show only phase 3 trials” without restating the condition. Show the patient-specific guardrail and the eval pass/fail results.
+3. Inspect the model’s tool selection and validated arguments using the [LangSmith diagnosis guide](langsmith-diagnostics.md) ([issue #22](https://github.com/thisisyoussef/agent-interview-ready/issues/22)). Ask “Show only phase 3 trials” without restating the condition. Show the patient-specific guardrail and the eval pass/fail results.
 4. Explain the service boundaries. The prototype owns scope, retrieval, validation, and presentation. The model provider owns generation and embeddings if using its embedding service. Qdrant runs locally. The guideline publisher, FDA, and ClinicalTrials.gov supply the corresponding evidence. Explain evidence limitations and distinguish what ran live, what came from saved evidence, and what still needs review.
 
 For questions, start with the visible user action. Explain why retrieval supplies inspectable evidence, why the registry tool fetches changing study records, and how the application handles missing or contradictory evidence. Describe broader condition coverage as adding and reviewing source packs and expanding evals. The interviewer is an Insight Global AI architect, and the session is recorded. Narrate the behavior on screen and the tradeoffs that shaped it.

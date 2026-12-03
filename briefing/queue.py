@@ -30,6 +30,8 @@ class Claim:
     checkpoint: str | None
     county_fips: str | None
     scope: ConditionScope
+    attempt: int
+    age_seconds: float
 
 
 class RunQueue:
@@ -125,12 +127,15 @@ class RunQueue:
                         OR (status = 'running' AND lease <= ?)
                     ORDER BY created LIMIT 1
                 )
-                RETURNING id, checkpoint, county_fips, scope
+                RETURNING id, checkpoint, county_fips, scope, attempts, created
             """, (token, now + LEASE_SECONDS, now)).fetchone()
         if row is None:
             return None
         scope = self._scope(row)
-        return Claim(row["id"], token, row["checkpoint"], row["county_fips"], scope)
+        return Claim(
+            row["id"], token, row["checkpoint"], row["county_fips"], scope, row["attempts"],
+            max(0, now - row["created"]),
+        )
 
     def record_stage(self, claim: Claim, stage: RunStage) -> bool:
         with self.connection() as db:

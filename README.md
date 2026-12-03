@@ -1,6 +1,6 @@
-# Healthcare strategy briefing
+# Scopeleaf
 
-This workspace is set up for a live build from the healthcare interview prompt. The goal is a browser tool that gives a health system strategy analyst a cited briefing on a condition’s standard of care, treatments in development, and the organizations involved.
+Scopeleaf gives health system strategy analysts a cited briefing on current care, treatments in development, and the organizations involved. The interview demo uses Alder Reach Health, a fictional regional health system preparing for a respiratory service-line review.
 
 ## Start here
 
@@ -53,17 +53,15 @@ Set `BRIEFING_STATE_DIR` for a separate local queue and index, or `BRIEFING_API_
 
 ### Hosted demo
 
-The public Vercel frontend sends run requests from its server actions to a single Railway service. Railway runs the FastAPI API, the queue worker, and Ollama in one container. The Railway volume mounted at `/data` holds the SQLite queue, local Qdrant collection, and model downloads. Keep the service at one replica. The entrypoint fetches missing models and ingests the guideline pack before opening the API port. Railway checks `/health` on port 8080.
+The public Vercel frontend sends run requests from its server actions to a single Railway service. Railway runs the FastAPI API, the queue worker, and Ollama in one container. The Railway volume mounted at `/data` holds the SQLite queue, local Qdrant collection, and model downloads. Keep the service at one replica. The entrypoint fetches missing models and ingests the guideline pack before opening the API port. Set `PORT=8080` on Railway and configure a deployment health check at `/health` with a 900-second startup window for first-time model downloads.
 
 Set `BRIEFING_API_TOKEN` as a secret on Railway and as a server-only production variable on Vercel. Set `BRIEFING_API_URL` on Vercel to the Railway HTTPS origin. The API requires the shared bearer token to resolve conditions, submit runs, or read results. The hosted demo serves only adult asthma and accepts up to 20 new runs per hour. The other condition packs stay in the local workflow pending independent clinical review. The original public `?demo=1` link opens live generation once both Vercel variables are set. Use `?demo=saved` for the labeled saved scenarios.
 
 ### Tracing and source retries
 
-Set `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, and optionally `LANGSMITH_PROJECT` (defaults to `agent-interview`) in the worker's local `.env`, then restart the worker. Each run records the LangGraph collection and validation stages and a child span for each source attempt. Span output includes attempt number, HTTP status when available, retry decision, counts, and evidence availability. The worker disables automatic LangGraph payload tracing and emits its own summaries. Trace inputs are empty. Request values, provider bodies, briefing text, IDs from the application queue, and raw exception messages stay out of the trace.
+Set `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, and optionally `LANGSMITH_PROJECT` (defaults to `agent-interview`) in the worker's local `.env`, then restart the worker. A worker log line maps the local run ID to its LangSmith trace ID. Open that trace to follow the claim through its graph stages, source attempts, and final queue write. See the [trace field inventory and diagnosis guide](docs/langsmith-diagnostics.md).
 
 Each read-only source operation can make two total calls. A transport error, timeout, HTTP 408/429/5xx, an invalid response, or missing required output triggers one retry after 250 ms. Other HTTP failures stop immediately. The trial search makes distinct Phase 3 and Phase 2 page requests, an optional page for studies without an applicable phase, and a registry-version request. The retry limit applies separately to each request within a worker execution. If a phase still fails, the briefing keeps studies from the other phase. If a phase fails and no usable live studies remain, the briefing uses an eligible dated snapshot or reports an outage. A completed search with zero eligible studies does not trigger a retry. Version failure leaves the timestamp unknown. Ollama tool-selection failure uses labeled default arguments, and unavailable guideline or CDC sources retain their existing section statuses.
-
-Source spans report `http_<status>`, `timeout`, `transport_error`, `invalid_response`, or `empty_response`. The validation stage reports `invalid_brief` for a rejected briefing contract. Review these in the configured LangSmith project alongside the parent stage's outcome.
 
 ## Give Codex this kickoff prompt
 

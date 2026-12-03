@@ -35,11 +35,12 @@ section[id], div[id="care"] { scroll-margin-top: 16px; }
 .app-header { background: var(--surface); border-bottom: 1px solid var(--line); }
 .app-bar, .heading-row, .panel-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
 .app-bar { min-height: 64px; }
-.brand { display: inline-flex; align-items: center; gap: 9px; color: var(--ink); font-weight: 750; text-decoration: none; }
-.brand-icon, .icon-tile { display: inline-grid; place-items: center; border-radius: 9px; }
-.brand-icon { width: 32px; height: 32px; background: var(--violet); color: white; }
+.brand { display: inline-flex; align-items: center; gap: 10px; color: var(--ink); font-size: 21px; font-weight: 780; letter-spacing: -.045em; line-height: 1; text-decoration: none; }
+.icon-tile { display: inline-grid; place-items: center; border-radius: 9px; }
 .app-context, .supporting { color: var(--muted); font-size: 13px; }
-.app-context { padding-left: 14px; border-left: 1px solid var(--line); }
+.app-context { display: grid; gap: 2px; padding-left: 14px; border-left: 1px solid var(--line); line-height: 1.15; text-align: right; }
+.app-context span { font-size: 11px; }
+.app-context strong { color: var(--ink); font-weight: 650; }
 .surface { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .button, .icon-button, .citation, .chip { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 8px; font-weight: 650; }
 .button { min-height: 44px; padding: 8px 14px; border: 1px solid transparent; }
@@ -77,32 +78,9 @@ input::placeholder { color: #746983; }
   border-right: 1px solid var(--line);
   border-radius: calc(var(--radius) - 1px) 0 0 calc(var(--radius) - 1px);
 }
-.document-mark { position: relative; isolation: isolate; display: grid; place-items: center; width: 72px; height: 72px; flex: 0 0 auto; }
-.intake-intro .document-mark { margin-bottom: 23px; }
-.document-mark::before,
-.document-mark::after {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  width: 55px;
-  height: 62px;
-  border: 1px solid #d5c3e6;
-  border-radius: 12px;
-  background: #e9ddf4;
-  transform: translate(5px, -2px) rotate(14deg);
-}
-.document-mark::after { transform: translate(-5px, 2px) rotate(-12deg); background: #f5eefb; }
-.document-mark > span {
-  display: grid;
-  place-items: center;
-  width: 55px;
-  height: 62px;
-  border: 1px solid #cdb7e0;
-  border-radius: 12px;
-  color: var(--violet);
-  background: linear-gradient(#fff, #fbf7fd);
-  box-shadow: 0 5px 12px #43256d18;
-}
+.scopeleaf-mark { display: block; width: 64px; height: 64px; flex: 0 0 auto; background: url("/scopeleaf.svg") center / contain no-repeat; }
+.scopeleaf-mark.compact { width: 34px; height: 34px; }
+.intake-intro .scopeleaf-mark { margin-bottom: 23px; }
 .intake-intro h1 { margin: 0; max-width: 12ch; font-size: clamp(38px, 5.2vw, 54px); text-wrap: balance; }
 .progress-scope { display: grid; gap: 2px; width: 100%; margin-top: 28px; padding-top: 15px; border-top: 1px solid #d9cbe6; }
 .progress-scope strong { font-size: 15px; }
@@ -294,9 +272,7 @@ td time { white-space: nowrap; }
   .intake-layout:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
   .intake-intro { display: grid; grid-template-columns: 45px minmax(0, 1fr); align-items: center; gap: 12px; padding: 20px; border-right: 0; border-bottom: 1px solid var(--line); border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0; }
   .intake-intro h1 { max-width: none; font-size: clamp(27px, 6.4vw, 39px); text-wrap: wrap; }
-  .document-mark, .intake-intro .document-mark { width: 45px; height: 48px; margin: 0; }
-  .document-mark::before, .document-mark::after, .document-mark > span { width: 35px; height: 42px; border-radius: 8px; }
-  .document-mark > span svg { width: 21px; height: 21px; }
+  .scopeleaf-mark:not(.compact), .intake-intro .scopeleaf-mark { width: 45px; height: 45px; margin: 0; }
   .entry-description { grid-column: 1 / -1; margin-top: 2px; }
   .progress-scope { grid-column: 2; margin-top: 0; padding-top: 0; border: 0; }
   .entry-editor .progress-scope { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 9px; }
@@ -309,7 +285,6 @@ td time { white-space: nowrap; }
 @media (max-width: 560px) {
   .main { padding-top: 18px; }
   .entry { margin-top: 16px; }
-  .app-context { display: none; }
   .heading-row { align-items: flex-start; flex-wrap: wrap; }
   .scope { grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 16px; }
   .scope div { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }

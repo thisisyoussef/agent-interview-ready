@@ -12,6 +12,7 @@ from qdrant_client import QdrantClient, models
 
 from briefing.contracts import ASTHMA_SCOPE, CareClaim, ConditionScope, Evidence, EvidenceField
 from briefing.pilot_evidence import PILOT_GUIDELINES, pilot_approval
+from briefing.telemetry import span
 from briefing.source_http import EmptySourceResponse, call_source
 
 GUIDE = (
@@ -85,6 +86,11 @@ def ollama_url() -> str:
     return os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 
 
+def ollama_thread_options() -> dict[str, int]:
+    threads = os.getenv("BRIEFING_OLLAMA_THREADS")
+    return {"num_thread": int(threads)} if threads else {}
+
+
 class EmbeddingFailed(RuntimeError):
     pass
 
@@ -99,7 +105,7 @@ class GuidelineIndex:
         contents = json.dumps([self.model, [entry.model_dump(mode="json") for entry in self.pack]])
         self.collection = prefix + hashlib.sha256(contents.encode()).hexdigest()[:16]
 
-    def embed(self, texts: list[str]) -> list[list[float]]:
+    def embed(self, texts: list[str], *, purpose: str) -> list[list[float]]:
         def decode(response: httpx.Response) -> list[list[float]]:
             vectors = response.json()["embeddings"]
             if vectors == [] or vectors == [[] for _ in texts]:
@@ -115,23 +121,33 @@ class GuidelineIndex:
                 raise ValueError("Invalid embedding response")
             return vectors
 
+        timeout = 20
+        body = {"model": self.model, "input": texts}
+        threads = ollama_thread_options()
+        if threads:
+            body["options"] = {**threads, "num_batch": 64, "num_ctx": 1024}
         return call_source(
             "ollama.embed",
             lambda: httpx.post(
-                f"{ollama_url()}/api/embed", json={"model": self.model, "input": texts}, timeout=20,
+                f"{ollama_url()}/api/embed", json=body, timeout=timeout,
             ),
             decode,
+            timeout_seconds=timeout,
+            inputs={"model": self.model, "purpose": purpose, "text_count": len(texts)},
+            summarize=lambda vectors: {
+                "vector_count": len(vectors), "dimensions": len(vectors[0]) if vectors else 0,
+            },
         )
 
-    def ingest(self) -> None:
+    def ingest(self) -> str:
         if self.client.collection_exists(self.collection):
             if self.client.count(self.collection, exact=True).count == len(self.pack):
-                return
+                return "reused"
             self.client.delete_collection(self.collection)
         vectors = self.embed([
             f"search_document: {self.scope.condition}. " + " ".join(field.value for field in entry.fields)
             for entry in self.pack
-        ])
+        ], purpose="ingestion")
         self.client.create_collection(
             self.collection,
             vectors_config=models.VectorParams(size=len(vectors[0]), distance=models.Distance.COSINE),
@@ -145,25 +161,39 @@ class GuidelineIndex:
             ],
         )
 
+        return "installed"
+
     def retrieve(self) -> list[Evidence]:
         query = (
             "Adult asthma maintenance and symptom relief, persistent asthma care"
             if self.scope == ASTHMA_SCOPE else f"{self.scope.condition} adult management and standard of care"
         )
         try:
-            vector, = self.embed([f"search_query: {query}"])
+            vector, = self.embed([f"search_query: {query}"], purpose="retrieval")
         except EmptySourceResponse:
             raise
         except (httpx.HTTPError, httpx.InvalidURL, ValueError) as error:
             raise EmbeddingFailed("Could not embed the guideline query") from error
-        response = self.client.query_points(
-            self.collection, query=vector, limit=len(self.pack), with_payload=True,
-        )
-        reviewed = {entry.id: entry for entry in self.pack}
-        return [
-            reviewed[source_id]
-            for point in response.points
-            if isinstance(point.payload, dict)
-            and isinstance(source_id := point.payload.get("id"), str)
-            and source_id in reviewed
-        ]
+        with span("qdrant.search", run_type="retriever", inputs={
+            "collection": self.collection, "limit": len(self.pack),
+        }) as output:
+            try:
+                response = self.client.query_points(
+                    self.collection, query=vector, limit=len(self.pack), with_payload=True,
+                )
+            except Exception:
+                output.update(status="failed", error_code="index_query_failed")
+                raise
+            reviewed = {entry.id: entry for entry in self.pack}
+            entries = [
+                reviewed[source_id]
+                for point in response.points
+                if isinstance(point.payload, dict)
+                and isinstance(source_id := point.payload.get("id"), str)
+                and source_id in reviewed
+            ]
+            output.update(
+                status="ok", returned_point_count=len(response.points),
+                reviewed_match_count=len(entries),
+            )
+            return entries
