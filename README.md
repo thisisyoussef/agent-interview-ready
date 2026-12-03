@@ -35,8 +35,9 @@ Open the briefing on local port 3000 and enter **Asthma**. Optionally enter **26
 
 ## FastAPI contract
 
-- `POST /runs` accepts `{"condition":"adult asthma","countyFips":"26163"}`. The FIPS field is optional. An accepted request returns HTTP 202 with a run ID and a Location header. Only the adult asthma aliases enter the queue.
+- `POST /runs` accepts `{"condition":"adult asthma","countyFips":"26163"}`. The FIPS field is optional. An accepted request returns HTTP 202 with a run ID and a Location header. Only the adult asthma aliases enter the queue. The frontend sends an optional UUID `requestId` so resending an unconfirmed submission with the same scope returns the existing run.
 - `GET /runs/{id}` returns queued, running, completed, or failed status. A completed response has `brief.sections.standardOfCare`, `emergingTreatments`, `organizationsInvolved`, `regulatoryEvidence`, and `populationBurden`. Evidence entries are keyed by citation ID. The Next.js [run adapter](frontend/lib/run-contract.ts) validates these sections and citation types before the frontend renders the brief. Phase and status filters use the returned shortlist and its documented organization roles.
+- A running response may include a `stage` for guideline retrieval, trial search preparation, registry search, optional county data retrieval, or briefing validation. The worker writes each stage when the corresponding work begins. Stages are tied to the current lease and are cleared on reclaim or completion.
 - `standardOfCare.status=unavailable` sets an empty claims list. The registry distinguishes a live shortlist, zero eligible matches, outage, and a dated saved fallback. CDC distinguishes available, no coverage, unavailable, and not requested.
 - OpenAPI is served at `/docs` on port 8765. Source endpoints and gaps are documented in the [source integration note](docs/research/adult-asthma-source-integration.md).
 

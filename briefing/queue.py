@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
-from briefing.contracts import Brief, RegistryResult, RunView
+from briefing.contracts import Brief, RegistryResult, RunStage, RunView
 
 LEASE_SECONDS = 180
 MAX_ATTEMPTS = 2
@@ -38,7 +38,7 @@ class RunQueue:
                     id TEXT PRIMARY KEY, created REAL NOT NULL,
                     status TEXT NOT NULL DEFAULT 'queued',
                     attempts INTEGER NOT NULL DEFAULT 0,
-                    token TEXT, lease REAL, checkpoint TEXT, brief TEXT, county_fips TEXT
+                    token TEXT, lease REAL, checkpoint TEXT, brief TEXT, county_fips TEXT, stage TEXT
                 )
             """)
 
@@ -46,6 +46,8 @@ class RunQueue:
             columns = {row["name"] for row in db.execute("PRAGMA table_info(runs)")}
             if "county_fips" not in columns:
                 db.execute("ALTER TABLE runs ADD COLUMN county_fips TEXT")
+            if "stage" not in columns:
+                db.execute("ALTER TABLE runs ADD COLUMN stage TEXT")
 
     @contextmanager
     def connection(self):
@@ -57,20 +59,32 @@ class RunQueue:
         finally:
             db.close()
 
-    def enqueue(self, county_fips: str | None = None) -> RunView:
-        run_id = str(uuid4())
+    def enqueue(self, county_fips: str | None = None, request_id: str | None = None) -> RunView | None:
+        run_id = request_id or str(uuid4())
         with self.connection() as db:
-            db.execute("INSERT INTO runs (id, created, county_fips) VALUES (?, ?, ?)",
-                       (run_id, time.time(), county_fips))
-        return RunView(id=run_id, status="queued")
+            inserted = db.execute("""
+                INSERT INTO runs (id, created, county_fips) VALUES (?, ?, ?)
+                ON CONFLICT(id) DO NOTHING
+            """, (run_id, time.time(), county_fips))
+            if inserted.rowcount == 1:
+                return RunView(id=run_id, status="queued")
+            row = db.execute("""
+                SELECT id, status, brief, stage, lease FROM runs WHERE id = ? AND county_fips IS ?
+            """, (run_id, county_fips)).fetchone()
+        return self._view(row)
 
     def read(self, run_id: str) -> RunView | None:
         with self.connection() as db:
-            row = db.execute("SELECT id, status, brief FROM runs WHERE id = ?", (run_id,)).fetchone()
+            row = db.execute("SELECT id, status, brief, stage, lease FROM runs WHERE id = ?", (run_id,)).fetchone()
+        return self._view(row)
+
+    @staticmethod
+    def _view(row: sqlite3.Row | None) -> RunView | None:
         if row is None:
             return None
         brief = Brief.model_validate_json(row["brief"]) if row["brief"] else None
-        return RunView(id=row["id"], status=row["status"], brief=brief)
+        stage = row["stage"] if row["status"] == "running" and row["lease"] > time.time() else None
+        return RunView(id=row["id"], status=row["status"], brief=brief, stage=stage)
 
     def claim(self) -> Claim | None:
         now = time.time()
@@ -78,12 +92,12 @@ class RunQueue:
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("""
-                UPDATE runs SET status = 'failed', token = NULL, lease = NULL
+                UPDATE runs SET status = 'failed', stage = NULL, token = NULL, lease = NULL
                 WHERE status = 'running' AND lease <= ? AND attempts >= ?
             """, (now, MAX_ATTEMPTS))
             row = db.execute("""
                 UPDATE runs
-                SET status = 'running', attempts = attempts + 1, token = ?, lease = ?
+                SET status = 'running', stage = NULL, attempts = attempts + 1, token = ?, lease = ?
                 WHERE id = (
                     SELECT id FROM runs WHERE status = 'queued'
                         OR (status = 'running' AND lease <= ?)
@@ -92,6 +106,14 @@ class RunQueue:
                 RETURNING id, checkpoint, county_fips
             """, (token, now + LEASE_SECONDS, now)).fetchone()
         return Claim(row["id"], token, row["checkpoint"], row["county_fips"]) if row else None
+
+    def record_stage(self, claim: Claim, stage: RunStage) -> bool:
+        with self.connection() as db:
+            cursor = db.execute("""
+                UPDATE runs SET stage = ?
+                WHERE id = ? AND token = ? AND status = 'running' AND lease > ?
+            """, (stage, claim.id, claim.token, time.time()))
+            return cursor.rowcount == 1
 
     def save_checkpoint(self, claim: Claim, value: str) -> bool:
         with self.connection() as db:
@@ -104,7 +126,7 @@ class RunQueue:
     def finish(self, claim: Claim, brief: Brief | None) -> bool:
         with self.connection() as db:
             cursor = db.execute("""
-                UPDATE runs SET status = ?, brief = ?, token = NULL, lease = NULL
+                UPDATE runs SET status = ?, brief = ?, stage = NULL, token = NULL, lease = NULL
                 WHERE id = ? AND token = ? AND status = 'running' AND lease > ?
             """, (
                 "completed" if brief else "failed", brief.model_dump_json(exclude={"sections"}) if brief else None,
