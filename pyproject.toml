@@ -1,0 +1,19 @@
+[project]
+name = "agent-interview-ready"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi",
+  "uvicorn[standard]",
+  "pydantic>=2",
+  "langgraph",
+  "langchain",
+  "langchain-openai",
+  "langchain-anthropic",
+  "qdrant-client",
+  "langsmith",
+  "python-dotenv",
+]
+
+[dependency-groups]
+dev = ["pytest", "httpx"]
