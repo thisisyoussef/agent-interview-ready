@@ -246,6 +246,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
     event.preventDefault();
     const result = readFollowUp(followUp);
     setFollowUp("");
+    setFeedback("");
     switch (result.kind) {
       case "redirect": setRedirect(true); break;
       case "clear": changeFilters("", ""); setFeedback("Trial filters cleared."); break;
@@ -488,7 +489,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
                 </Notice>}
               </section>}
 
-              <details className="surface activity" id="research-activity" ref={researchActivity}>
+              <details id="research-activity" className="surface activity" ref={researchActivity}>
                 <summary><span className="icon-tile"><BookOpen size={17} aria-hidden="true" /></span> View research activity <ChevronDown className="disclosure-icon" size={18} aria-hidden="true" /></summary>
                 <dl className="evidence-fields">
                   <div><dt>Source</dt><dd>ClinicalTrials.gov</dd></div>
