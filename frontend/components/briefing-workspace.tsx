@@ -70,7 +70,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
   const [scenario, setScenario] = useState<Scenario>("saved");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [activity, setActivity] = useState<RunActivity | null>(null);
-  const [slow, setSlow] = useState(false);
+  const [estimatedSeconds, setEstimatedSeconds] = useState<number | null>(null);
   const [runProblem, setRunProblem] = useState<RunProblem | null>(null);
   const request = useRef<{ id: string; accepted: boolean; scope: ConditionScope } | null>(null);
   const loading = useRef(false);
@@ -156,7 +156,6 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
     setRunProblem(null);
     setActiveCondition(scope?.condition ?? request.current?.scope.condition ?? (showScenarios ? asthmaScope.condition : null));
     setActivity(showScenarios ? "demo" : request.current?.accepted ? "checking" : "starting");
-    const slowTimer = window.setTimeout(() => setSlow(true), 12_000);
     try {
       let result: Brief | null;
       if (showScenarios) {
@@ -189,6 +188,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
             return;
           }
           setActivity(run.status === "queued" ? "queued" : run.stage ?? "working");
+          setEstimatedSeconds(run.estimatedSecondsRemaining);
           await new Promise(resolve => setTimeout(resolve, 750));
           run = await readBriefing(submission.id);
         }
@@ -208,8 +208,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
     } catch {
       setRunProblem(showScenarios ? "failed" : request.current?.accepted ? "status" : "submit");
     } finally {
-      window.clearTimeout(slowTimer);
-      setSlow(false);
+      setEstimatedSeconds(null);
       setActivity(null);
       loading.current = false;
     }
@@ -317,8 +316,8 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
       </div></header>
       <main className="container main">
         {!brief && <section className="entry surface">
-          <RunAnnouncement activity={activity} slow={slow} problem={runProblem} />
-          {activity && <BriefingProgress activity={activity} slow={slow} condition={activeCondition} countyFips={countyFips} headingRef={progressHeading} />}
+          <RunAnnouncement activity={activity} estimatedSeconds={estimatedSeconds} problem={runProblem} />
+          {activity && <BriefingProgress activity={activity} estimatedSeconds={estimatedSeconds} condition={activeCondition} countyFips={countyFips} headingRef={progressHeading} />}
           <div className="intake-layout entry-editor" hidden={pending}>
             <div className="intake-intro">
               <BriefingMark />
@@ -359,7 +358,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
                       </div>
                     </>}
                 </fieldset>
-                <RunFeedback activity={null} slow={false} problem={runProblem} />
+                <RunFeedback activity={null} estimatedSeconds={null} problem={runProblem} />
                 <button ref={entrySubmit} className="button primary" type="submit" disabled={pending || catalogPending}>
                   {needsStatusCheck ? "Check briefing status" : runProblem ? "Try again" : "Generate brief"}
                   <ArrowRight size={17} aria-hidden="true" />
@@ -432,8 +431,8 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
 
           <div className={"workspace" + (selected ? " inspecting" : "")}>
             <div className="brief-content">
-              <RunAnnouncement activity={activity} slow={slow} problem={runProblem} />
-              <RunFeedback activity={activity} slow={slow} problem={runProblem} />
+              <RunAnnouncement activity={activity} estimatedSeconds={estimatedSeconds} problem={runProblem} />
+              <RunFeedback activity={activity} estimatedSeconds={estimatedSeconds} problem={runProblem} countyFips={countyFips} />
               {runProblem && <Notice tone={runProblem === "waiting" ? "neutral" : "error"}>
                 <p>The previous briefing is still available.</p>
                 <button type="button" className="button secondary" disabled={pending} onClick={retryBriefing}>{retryLabel}</button>

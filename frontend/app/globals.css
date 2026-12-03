@@ -89,16 +89,17 @@ input::placeholder { color: #746983; }
 .progress-county::before { content: "·"; margin-inline: 5px; }
 .progress-detail, .entry-detail { min-width: 0; padding: clamp(28px, 4.4vw, 45px); }
 .progress-summary h2 { margin: 0 0 5px; font-size: 20px; }
-.progress-message { min-height: 2lh; color: var(--muted); font-size: 14px; }
-.progress-track { overflow: hidden; height: 3px; border-radius: 3px; background: #eae1f3; }
+.progress-message { color: var(--muted); font-size: 14px; }
+.progress-eta { margin: 6px 0 10px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.progress-track { overflow: hidden; height: 5px; border-radius: 3px; background: #eae1f3; }
 .progress-track > span {
   display: block;
   width: 45%;
   height: 100%;
   border-radius: 3px;
   background: linear-gradient(90deg, #d3b7ef, #7545a7);
-  animation: briefing-sweep 1.35s ease-in-out infinite alternate;
 }
+.progress-track[data-mode="waiting"] > span { animation: briefing-sweep 1.35s ease-in-out infinite alternate; }
 .progress-steps { list-style: none; margin: 19px 0 0; padding: 0; display: grid; gap: 4px; }
 .progress-steps li {
   display: grid;
@@ -119,7 +120,6 @@ input::placeholder { color: #746983; }
 .progress-steps li[data-state="finished"] { color: var(--ink); }
 .progress-step-check { color: var(--violet); }
 .progress-step-dot { width: 7px; height: 7px; justify-self: center; border-radius: 50%; background: var(--violet); box-shadow: 0 0 0 3px #e6d6f3; }
-.progress-note { margin-top: 13px; color: var(--muted); font-size: 13px; }
 .run-feedback {
   display: flex;
   gap: 10px;
@@ -140,10 +140,11 @@ input::placeholder { color: #746983; }
 .run-feedback .progress-track { margin-top: 8px; }
 .briefing-progress h1:focus { outline: none; }
 @media (prefers-reduced-motion: no-preference) {
+  .progress-track[data-mode="phases"] > span { transition: width 220ms ease-out; }
   .briefing-progress, .progress-message, .brief-heading { animation: briefing-enter 220ms ease-out both; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .progress-track > span { width: 100%; animation: none; background: repeating-linear-gradient(120deg, #dac9ea 0 4px, #f0e8f7 4px 8px); }
+  .progress-track[data-mode="waiting"] > span { width: 100%; animation: none; background: repeating-linear-gradient(120deg, #dac9ea 0 4px, #f0e8f7 4px 8px); }
 }
 @keyframes briefing-sweep { from { transform: translateX(0); } to { transform: translateX(122%); } }
 @keyframes briefing-enter { from { opacity: .5; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }

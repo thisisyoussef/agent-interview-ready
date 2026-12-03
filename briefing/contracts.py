@@ -253,3 +253,4 @@ class RunView(BaseModel):
     status: Literal["queued", "running", "completed", "failed"]
     brief: Brief | None = None
     stage: RunStage | None = None
+    estimatedSecondsRemaining: int | None = Field(default=None, ge=0)

@@ -6,6 +6,7 @@ import sqlite3
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
+from math import ceil
 from pathlib import Path
 from uuid import uuid4
 
@@ -13,6 +14,26 @@ from briefing.contracts import ASTHMA_SCOPE, Brief, ConditionScope, RegistryResu
 
 LEASE_SECONDS = 180
 MAX_ATTEMPTS = 2
+
+# Approximate generation budgets in workflow order. Provider retries can exceed them.
+STAGE_ESTIMATES: dict[RunStage, int] = {
+    "guidelines": 5,
+    "prepare_trial_search": 20,
+    "trial_search": 10,
+    "community_burden": 5,
+    "validate_brief": 5,
+}
+
+
+def estimate_seconds(stage: RunStage | None, elapsed: float, county_fips: str | None) -> int:
+    remaining = 0
+    for name, seconds in reversed(STAGE_ESTIMATES.items()):
+        if name == "community_burden" and not county_fips:
+            continue
+        remaining += seconds
+        if name == stage:
+            return ceil(remaining - elapsed) if elapsed < seconds else 0
+    return remaining
 
 
 def state_dir() -> Path:
@@ -41,7 +62,8 @@ class RunQueue:
                     id TEXT PRIMARY KEY, created REAL NOT NULL,
                     status TEXT NOT NULL DEFAULT 'queued',
                     attempts INTEGER NOT NULL DEFAULT 0,
-                    token TEXT, lease REAL, checkpoint TEXT, brief TEXT, county_fips TEXT, scope TEXT, registry_key TEXT, stage TEXT
+                    token TEXT, lease REAL, checkpoint TEXT, brief TEXT, county_fips TEXT, scope TEXT, registry_key TEXT,
+                    stage TEXT, stage_started REAL
                 )
             """)
 
@@ -50,6 +72,8 @@ class RunQueue:
             for column in ("county_fips", "scope", "registry_key", "stage"):
                 if column not in columns:
                     db.execute(f"ALTER TABLE runs ADD COLUMN {column} TEXT")
+            if "stage_started" not in columns:
+                db.execute("ALTER TABLE runs ADD COLUMN stage_started REAL")
             db.execute("CREATE INDEX IF NOT EXISTS runs_registry_key ON runs(registry_key, status)")
 
     @contextmanager
@@ -70,9 +94,12 @@ class RunQueue:
                 ON CONFLICT(id) DO NOTHING
             """, (run_id, time.time(), county_fips, scope.model_dump_json(), scope.registry_key))
             if inserted.rowcount == 1:
-                return RunView(id=run_id, status="queued")
+                return RunView(
+                    id=run_id, status="queued", estimatedSecondsRemaining=estimate_seconds(None, 0, county_fips),
+                )
             row = db.execute("""
-                SELECT id, status, brief, stage, lease, scope FROM runs WHERE id = ? AND county_fips IS ?
+                SELECT id, status, brief, stage, lease, county_fips, stage_started, scope
+                FROM runs WHERE id = ? AND county_fips IS ?
             """, (run_id, county_fips)).fetchone()
         if row is None or (ConditionScope.model_validate_json(row["scope"]) if row["scope"] else ASTHMA_SCOPE) != scope:
             return None
@@ -80,7 +107,9 @@ class RunQueue:
 
     def read(self, run_id: str) -> RunView | None:
         with self.connection() as db:
-            row = db.execute("SELECT id, status, brief, stage, lease FROM runs WHERE id = ?", (run_id,)).fetchone()
+            row = db.execute("""
+                SELECT id, status, brief, stage, lease, county_fips, stage_started FROM runs WHERE id = ?
+            """, (run_id,)).fetchone()
         return self._view(row)
 
     @staticmethod
@@ -88,8 +117,16 @@ class RunQueue:
         if row is None:
             return None
         brief = Brief.model_validate_json(row["brief"]) if row["brief"] else None
-        stage = row["stage"] if row["status"] == "running" and row["lease"] > time.time() else None
-        return RunView(id=row["id"], status=row["status"], brief=brief, stage=stage)
+        now = time.time()
+        stage = row["stage"] if row["status"] == "running" and row["lease"] > now else None
+        estimate = None
+        if row["status"] == "queued":
+            estimate = estimate_seconds(None, 0, row["county_fips"])
+        elif stage and row["stage_started"] is not None:
+            estimate = estimate_seconds(stage, max(0, now - row["stage_started"]), row["county_fips"])
+        return RunView(
+            id=row["id"], status=row["status"], brief=brief, stage=stage, estimatedSecondsRemaining=estimate,
+        )
 
     def claim(self) -> Claim | None:
         now = time.time()
@@ -97,12 +134,12 @@ class RunQueue:
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("""
-                UPDATE runs SET status = 'failed', stage = NULL, token = NULL, lease = NULL
+                UPDATE runs SET status = 'failed', stage = NULL, stage_started = NULL, token = NULL, lease = NULL
                 WHERE status = 'running' AND lease <= ? AND attempts >= ?
             """, (now, MAX_ATTEMPTS))
             row = db.execute("""
                 UPDATE runs
-                SET status = 'running', stage = NULL, attempts = attempts + 1, token = ?, lease = ?
+                SET status = 'running', stage = NULL, stage_started = NULL, attempts = attempts + 1, token = ?, lease = ?
                 WHERE id = (
                     SELECT id FROM runs WHERE status = 'queued'
                         OR (status = 'running' AND lease <= ?)
@@ -119,11 +156,12 @@ class RunQueue:
         )
 
     def record_stage(self, claim: Claim, stage: RunStage) -> bool:
+        now = time.time()
         with self.connection() as db:
             cursor = db.execute("""
-                UPDATE runs SET stage = ?
+                UPDATE runs SET stage = ?, stage_started = ?
                 WHERE id = ? AND token = ? AND status = 'running' AND lease > ?
-            """, (stage, claim.id, claim.token, time.time()))
+            """, (stage, now, claim.id, claim.token, now))
             return cursor.rowcount == 1
 
     def save_checkpoint(self, claim: Claim, value: str) -> bool:
@@ -137,7 +175,7 @@ class RunQueue:
     def finish(self, claim: Claim, brief: Brief | None) -> bool:
         with self.connection() as db:
             cursor = db.execute("""
-                UPDATE runs SET status = ?, brief = ?, stage = NULL, token = NULL, lease = NULL
+                UPDATE runs SET status = ?, brief = ?, stage = NULL, stage_started = NULL, token = NULL, lease = NULL
                 WHERE id = ? AND token = ? AND status = 'running' AND lease > ?
             """, (
                 "completed" if brief else "failed", brief.model_dump_json(exclude={"sections"}) if brief else None,

@@ -1,4 +1,4 @@
-import { BookOpen, Check, CircleAlert, FileCheck2, FlaskConical, MapPin } from "lucide-react";
+import { BookOpen, Check, CircleAlert, FileCheck2, FlaskConical, ListFilter, MapPin } from "lucide-react";
 import type { Ref } from "react";
 import type { RunStage } from "../lib/briefing";
 
@@ -25,37 +25,64 @@ const problems: Record<RunProblem, { title: string; detail: string }> = {
   waiting: { title: "Your briefing is taking longer", detail: "It was still in progress at the last check. Check the status to continue." },
 };
 
-const slowMessage = "Still working. Keep this tab open to see the result.";
+const overdueMessage = "Taking longer than estimated";
 
 const milestones = [
   { id: "guidelines", label: "Guideline evidence", icon: BookOpen },
+  { id: "prepare_trial_search", label: "Trial search setup", icon: ListFilter },
   { id: "trial_search", label: "Clinical trial records", icon: FlaskConical },
   { id: "community_burden", label: "County-level data", icon: MapPin },
   { id: "validate_brief", label: "Brief and citations", icon: FileCheck2 },
 ] as const;
 
-type Feedback = { activity: RunActivity | null; slow: boolean; problem: RunProblem | null };
+type Feedback = { activity: RunActivity | null; estimatedSeconds: number | null; problem: RunProblem | null };
+
+function milestonesFor(countyFips?: string) {
+  return milestones.filter(step => step.id !== "community_burden" || countyFips);
+}
+
+function estimateLabel(activity: RunActivity, seconds: number | null) {
+  if (activity === "demo") return "Usually ready in a few seconds";
+  if (seconds === null) return "Estimating time remaining…";
+  if (seconds === 0) return overdueMessage;
+  const rounded = Math.ceil(seconds / 5) * 5;
+  return activity === "queued" ? `About ${rounded} sec once research starts` : `About ${rounded} sec left`;
+}
+
+function ProgressTrack({ current, total }: { current: number; total: number }) {
+  const known = current >= 0;
+  return <div
+    className="progress-track"
+    data-mode={known ? "phases" : "waiting"}
+    role="progressbar"
+    aria-label="Briefing progress"
+    aria-valuemin={0}
+    aria-valuemax={total}
+    aria-valuenow={known ? current : undefined}
+    aria-valuetext={known ? `${current} of ${total} phases finished` : undefined}
+  ><span style={known ? { width: `${current / total * 100}%` } : undefined} /></div>;
+}
 
 export function BriefingMark({ compact = false }: { compact?: boolean }) {
   return <span className={compact ? "scopeleaf-mark compact" : "scopeleaf-mark"} aria-hidden="true" />;
 }
 
-export function RunAnnouncement({ activity, slow, problem }: Feedback) {
+export function RunAnnouncement({ activity, estimatedSeconds, problem }: Feedback) {
   return <p className="visually-hidden" role="status" aria-atomic="true">
-    {activity ? activityMessages[activity] + (slow ? " " + slowMessage : "")
+    {activity ? activityMessages[activity] + (estimatedSeconds === 0 ? " " + overdueMessage + "." : "")
       : problem ? problems[problem].title + ". " + problems[problem].detail : ""}
   </p>;
 }
 
-export function BriefingProgress({ activity, slow, condition, countyFips, headingRef }: {
+export function BriefingProgress({ activity, estimatedSeconds, condition, countyFips, headingRef }: {
   activity: RunActivity;
-  slow: boolean;
+  estimatedSeconds: number | null;
   condition: string | null;
   countyFips: string;
   headingRef: Ref<HTMLHeadingElement>;
 }) {
-  const steps = milestones.filter(step => step.id !== "community_burden" || countyFips);
-  const current = steps.findIndex(step => step.id === (activity === "prepare_trial_search" ? "trial_search" : activity));
+  const steps = milestonesFor(countyFips);
+  const current = steps.findIndex(step => step.id === activity);
 
   return <div className="intake-layout briefing-progress">
     <div className="intake-intro">
@@ -70,7 +97,8 @@ export function BriefingProgress({ activity, slow, condition, countyFips, headin
       <div className="progress-summary">
         <h2>{activity === "demo" ? "Demo briefing" : "Research activity"}</h2>
         <p key={activity} className="progress-message">{activityMessages[activity]}</p>
-        <div className="progress-track" aria-hidden="true"><span /></div>
+        <p className="progress-eta">{estimateLabel(activity, estimatedSeconds)}</p>
+        <ProgressTrack current={current} total={steps.length} />
       </div>
       {activity !== "demo" && <ol className="progress-steps" aria-label="Briefing milestones">
         {steps.map(({ id, label, icon: Icon }, index) => {
@@ -83,12 +111,11 @@ export function BriefingProgress({ activity, slow, condition, countyFips, headin
           </li>;
         })}
       </ol>}
-      {slow && <p className="progress-note">{slowMessage}</p>}
     </div>
   </div>;
 }
 
-export function RunFeedback({ activity, slow, problem }: Feedback) {
+export function RunFeedback({ activity, estimatedSeconds, problem, countyFips }: Feedback & { countyFips?: string }) {
   if (problem) {
     const { title, detail } = problems[problem];
     return <div className="run-feedback" data-tone={problem === "failed" ? "error" : "caution"}>
@@ -97,11 +124,12 @@ export function RunFeedback({ activity, slow, problem }: Feedback) {
     </div>;
   }
   if (!activity) return null;
+  const steps = milestonesFor(countyFips);
   return <div className="run-feedback" data-tone="progress">
     <div>
       <p>{activityMessages[activity]}</p>
-      {slow && <p>{slowMessage}</p>}
-      <div className="progress-track" aria-hidden="true"><span /></div>
+      <p className="progress-eta">{estimateLabel(activity, estimatedSeconds)}</p>
+      <ProgressTrack current={steps.findIndex(step => step.id === activity)} total={steps.length} />
     </div>
   </div>;
 }

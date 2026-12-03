@@ -85,6 +85,7 @@ const run = z.object({
   id: runId,
   status: z.enum(["queued", "running", "completed", "failed"]),
   stage: z.enum(runStages).nullish(),
+  estimatedSecondsRemaining: z.number().int().nonnegative().nullish(),
   brief: z.object({
     scope: scopeContract.default(asthmaScope),
     generatedAt: timestamp,
@@ -103,8 +104,14 @@ const run = z.object({
 });
 
 export function parseRun(payload: unknown): Run {
-  const { id, status, stage, brief } = run.parse(payload);
-  if (status !== "completed" || !brief) return { id, status, stage: status === "running" ? stage ?? null : null, brief: null };
+  const { id, status, stage, estimatedSecondsRemaining, brief } = run.parse(payload);
+  if (status !== "completed" || !brief) return {
+    id,
+    status,
+    stage: status === "running" ? stage ?? null : null,
+    estimatedSecondsRemaining: status === "queued" || status === "running" ? estimatedSecondsRemaining ?? null : null,
+    brief: null,
+  };
 
   const { standardOfCare, emergingTreatments, organizationsInvolved, regulatoryEvidence, populationBurden } = brief.sections;
   const { evidence } = brief;
@@ -121,6 +128,7 @@ export function parseRun(payload: unknown): Run {
     id,
     status,
     stage: null,
+    estimatedSecondsRemaining: null,
     brief: {
       scope: brief.scope,
       generatedAt: brief.generatedAt,
