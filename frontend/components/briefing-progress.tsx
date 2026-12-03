@@ -60,7 +60,7 @@ export function BriefingProgress({ activity, slow, countyFips, headingRef }: {
       <h1 tabIndex={-1} ref={headingRef}>Building your briefing</h1>
       <div className="progress-scope">
         <strong>Adult asthma</strong>
-        <span>U.S. care and approvals{countyFips && ` · FIPS ${countyFips}`}</span>
+        <span>U.S. care and approvals{countyFips && <> <span className="progress-county">FIPS {countyFips}</span></>}</span>
       </div>
     </div>
     <div className="progress-detail">

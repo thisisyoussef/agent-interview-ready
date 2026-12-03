@@ -97,6 +97,8 @@ input::placeholder { color: #746983; }
 .progress-scope { display: grid; gap: 2px; width: 100%; margin-top: 28px; padding-top: 15px; border-top: 1px solid #d9cbe6; }
 .progress-scope strong { font-size: 15px; }
 .progress-scope > span { color: var(--muted); font-size: 13px; }
+.progress-county { display: inline-block; }
+.progress-county::before { content: "·"; margin-inline: 5px; }
 .progress-detail { min-width: 0; padding: clamp(28px, 4.4vw, 45px); }
 .progress-summary h2 { margin: 0 0 5px; font-size: 20px; }
 .progress-message { min-height: 2lh; color: var(--muted); font-size: 14px; }
@@ -250,6 +252,10 @@ td time { white-space: nowrap; }
   .takeaway, .organization-list { grid-template-columns: minmax(0,1fr); }
   .glance, .detail-section, .activity { padding: 12px; }
   .table-hint { display: block; margin-bottom: 5px; }
+}
+@media (max-width: 365px) {
+  .progress-county { display: block; }
+  .progress-county::before { content: none; }
 }
 @media (pointer: coarse) {
   input { font-size: 16px; }
