@@ -1,5 +1,6 @@
 from datetime import date, datetime
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
@@ -188,9 +189,14 @@ class Brief(BaseModel):
 class RunRequest(BaseModel):
     condition: str = Field(min_length=1, max_length=180)
     countyFips: str | None = Field(default=None, pattern=r"^[0-9]{5}$")
+    requestId: UUID | None = None
+
+
+RunStage = Literal["guidelines", "prepare_trial_search", "trial_search", "community_burden", "validate_brief"]
 
 
 class RunView(BaseModel):
     id: str
     status: Literal["queued", "running", "completed", "failed"]
     brief: Brief | None = None
+    stage: RunStage | None = None

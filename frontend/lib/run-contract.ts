@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { researchOperations, type Run } from "./briefing";
+import { researchOperations, runStages, type Run } from "./briefing";
 
 export const runId = z.uuid();
 const timestamp = z.iso.datetime({ offset: true });
@@ -65,6 +65,7 @@ const sectionContract = z.object({
 const run = z.object({
   id: runId,
   status: z.enum(["queued", "running", "completed", "failed"]),
+  stage: z.enum(runStages).nullish(),
   brief: z.object({
     generatedAt: timestamp,
     snapshotDate: timestamp,
@@ -82,8 +83,8 @@ const run = z.object({
 });
 
 export function parseRun(payload: unknown): Run {
-  const { id, status, brief } = run.parse(payload);
-  if (status !== "completed" || !brief) return { id, status, brief: null };
+  const { id, status, stage, brief } = run.parse(payload);
+  if (status !== "completed" || !brief) return { id, status, stage: status === "running" ? stage ?? null : null, brief: null };
 
   const { standardOfCare, emergingTreatments, organizationsInvolved, regulatoryEvidence, populationBurden } = brief.sections;
   const { evidence } = brief;
@@ -99,6 +100,7 @@ export function parseRun(payload: unknown): Run {
   return {
     id,
     status,
+    stage: null,
     brief: {
       generatedAt: brief.generatedAt,
       snapshotDate: brief.snapshotDate,

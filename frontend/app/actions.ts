@@ -20,12 +20,13 @@ function apiUrl(path: string) {
   return (process.env.BRIEFING_API_URL ?? "http://127.0.0.1:8765").replace(/\/$/, "") + path;
 }
 
-export async function startBriefing(countyFips?: string): Promise<Run> {
+export async function startBriefing(requestId: string, countyFips?: string): Promise<Run> {
+  runId.parse(requestId);
   if (countyFips && !/^\d{5}$/.test(countyFips)) throw new Error("Invalid county FIPS");
   const response = await fetch(apiUrl("/runs"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ condition: "adult asthma", countyFips: countyFips || undefined }),
+    body: JSON.stringify({ condition: "adult asthma", countyFips: countyFips || undefined, requestId }),
     cache: "no-store",
     signal: AbortSignal.timeout(5000),
   });

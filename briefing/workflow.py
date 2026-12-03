@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from briefing.burden import county_burden
 from briefing.contracts import (
-    Brief, Burden, CareClaim, Evidence, Operation, OperationOutcome, RegistryResult, ResearchActivity, SearchArgs,
+    Brief, Burden, CareClaim, Evidence, Operation, OperationOutcome, RegistryResult, ResearchActivity, RunStage, SearchArgs,
 )
 from briefing.evidence import EmbeddingFailed, EmptyEmbeddings, GuidelineIndex, approval_evidence, ollama_url
 from briefing.registry import search_clinical_trials, study_evidence
@@ -68,10 +68,16 @@ def select_search() -> tuple[SearchArgs, OperationOutcome]:
 
 
 def build_workflow(index: GuidelineIndex, saved: Callable[[], RegistryResult | None],
-                   persist: Callable[[str], bool], county_fips: str | None = None):
+                   persist: Callable[[str], bool], county_fips: str | None = None, *,
+                   record_stage: Callable[[RunStage], bool] | None = None):
+    def begin(stage: RunStage):
+        if record_stage is not None and not record_stage(stage):
+            raise RuntimeError("Run lease expired before the next stage")
+
     def collect(state: State):
         if state.get("checkpoint"):
             return {}
+        begin("guidelines")
         outcomes: dict[Operation, OperationOutcome] = {}
         guideline = []
         try:
@@ -85,8 +91,10 @@ def build_workflow(index: GuidelineIndex, saved: Callable[[], RegistryResult | N
         else:
             outcomes.update(queryEmbedding="available", guidelineSearch="available" if guideline else "empty")
 
+        begin("prepare_trial_search")
         arguments, tool_outcome = select_search()
         outcomes["toolSelection"] = tool_outcome
+        begin("trial_search")
         try:
             registry = search_clinical_trials(arguments)
         except httpx.HTTPError:
@@ -100,6 +108,8 @@ def build_workflow(index: GuidelineIndex, saved: Callable[[], RegistryResult | N
             if previous and datetime.now(timezone.utc) - previous.retrievedAt <= timedelta(days=7):
                 registry = previous.model_copy(update={"mode": "saved", "outcomes": registry.outcomes})
 
+        if county_fips:
+            begin("community_burden")
         burden = county_burden(county_fips)
         outcomes["countyEstimate"] = {
             "available": "available", "no_coverage": "empty", "unavailable": "failed", "not_requested": "skipped",
@@ -114,6 +124,7 @@ def build_workflow(index: GuidelineIndex, saved: Callable[[], RegistryResult | N
         return {"checkpoint": checkpoint}
 
     def compose(state: State):
+        begin("validate_brief")
         checkpoint = state["checkpoint"]
         assert checkpoint is not None
         registry = checkpoint.registry
