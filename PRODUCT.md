@@ -18,7 +18,7 @@ Use public evidence with source IDs, source dates and retrieval timestamps. Vali
 
 ## Condition lookup and evidence packs
 
-Accept named conditions beyond the example catalog. Preserve known aliases and ask for confirmation of an unfamiliar name. For known ambiguous terms, offer subtype choices and a broad search when the supplied name is specific enough to search. Keep the existing adult population, U.S. care and approvals, and international trial scope. Adult asthma remains the interview example. Use a short follow-up such as “Show only phase 3 trials” to demonstrate reuse of the condition and scope within the session.
+Accept named conditions beyond the example catalog. Preserve known aliases and start research directly when a condition resolves to one choice. When a term has several plausible scopes, offer those choices and a broad search when the supplied name is specific enough to search. Keep the existing adult population, U.S. care and approvals, and international trial scope. Adult asthma remains the interview example. Use a short follow-up such as “Show only phase 3 trials” to demonstrate reuse of the condition and scope within the session.
 
 Generate a dated source pack on every live run. Collect matching MedlinePlus health topics, PubMed guidelines and systematic reviews, and openFDA drug label references. Show which providers returned evidence, were empty, or were unavailable. Link the original records and show available source dates and retrieval time. Use these sources for discovery and attributed context. Clinical recommendations and verified approval claims require evidence reviewed for the applicable population, indication, and jurisdiction.
 

@@ -3,7 +3,7 @@ import type { Ref } from "react";
 import type { RunStage } from "../lib/briefing";
 
 export type RunActivity = RunStage | "starting" | "checking" | "queued" | "working" | "demo";
-export type RunProblem = "failed" | "submit" | "status" | "waiting";
+export type RunProblem = "failed" | "submit" | "capacity" | "status" | "waiting";
 
 const activityMessages: Record<RunActivity, string> = {
   starting: "Starting your briefing…",
@@ -20,7 +20,8 @@ const activityMessages: Record<RunActivity, string> = {
 
 const problems: Record<RunProblem, { title: string; detail: string }> = {
   failed: { title: "The briefing couldn’t be generated", detail: "Try again with the same inputs." },
-  submit: { title: "We couldn’t confirm your request", detail: "Try again to continue with the same request." },
+  submit: { title: "Briefing service temporarily unavailable", detail: "Your condition and county are still entered. Try again in a moment." },
+  capacity: { title: "The demo has reached its hourly limit", detail: "Try again later to generate a live briefing." },
   status: { title: "Connection to the briefing was interrupted", detail: "Check the status to reconnect to your run." },
   waiting: { title: "Your briefing is taking longer", detail: "It was still in progress at the last check. Check the status to continue." },
 };

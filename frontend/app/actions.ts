@@ -37,7 +37,7 @@ export async function findCondition(query: string): Promise<ConditionResolution>
     redirect: "error",
     signal: AbortSignal.timeout(5000),
   });
-  if (!response.ok) throw new Error("Could not resolve the condition");
+  if (!response.ok) throw new Error("Could not resolve the condition", { cause: response.status });
   return resolutionContract.parse(await response.json());
 }
 
@@ -57,7 +57,7 @@ export async function startBriefing(scope: ConditionScope, requestId: string, co
     redirect: "error",
     signal: AbortSignal.timeout(5000),
   });
-  if (!response.ok) throw new Error("Could not queue the briefing");
+  if (!response.ok) throw new Error("Could not queue the briefing", { cause: response.status });
   return parseRun(await response.json());
 }
 
@@ -69,6 +69,6 @@ export async function readBriefing(id: string): Promise<Run> {
     redirect: "error",
     signal: AbortSignal.timeout(5000),
   });
-  if (!response.ok) throw new Error("Could not read the briefing");
+  if (!response.ok) throw new Error("Could not read the briefing", { cause: response.status });
   return parseRun(await response.json());
 }
