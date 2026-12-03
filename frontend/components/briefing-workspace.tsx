@@ -54,7 +54,7 @@ function researchResult(operation: ResearchOperation, outcome: ResearchOutcome) 
   return outcome === "failed" ? "Couldn’t complete" : "Completed";
 }
 
-export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean }) {
+export function BriefingWorkspace({ showScenarios, hostedDemo }: { showScenarios: boolean; hostedDemo: boolean }) {
   const [brief, setBrief] = useState<Brief | null>(null);
   const [condition, setCondition] = useState("");
   const [options, setOptions] = useState<ConditionOption[]>([]);
@@ -323,7 +323,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
               <BriefingMark />
               <h1>Build a condition briefing</h1>
               <p className="entry-description">Review current care, studies in development, and the organizations involved before your service-line discussion.</p>
-              <div className="progress-scope"><strong>Briefing scope</strong><span>Adults 18+ · U.S. care and approvals</span></div>
+              <div className="progress-scope"><strong>Briefing scope</strong><span>{hostedDemo ? "Adult asthma" : "Adults 18+"} · U.S. care and approvals</span></div>
             </div>
             <div className="entry-detail">
               <h2>Briefing details</h2>
@@ -331,7 +331,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
                 <label htmlFor="condition">Condition</label>
                 <div className="entry-input">
                   <Search size={19} aria-hidden="true" />
-                  <input id="condition" ref={entryField} value={condition} maxLength={180} placeholder={showScenarios ? "e.g. Asthma" : "e.g. COPD, type 2 diabetes, or migraine"} disabled={pending || catalogPending}
+                  <input id="condition" ref={entryField} value={condition} maxLength={180} placeholder={showScenarios || hostedDemo ? "e.g. Asthma" : "e.g. COPD, type 2 diabetes, or migraine"} disabled={pending || catalogPending}
                     onChange={event => { setCondition(event.target.value); setOptions([]); setNotice(null); clearRun(); }} />
                 </div>
                 {!showScenarios && <>
@@ -346,14 +346,16 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
                   <legend>Quick fill</legend>
                   {showScenarios ? <button className="chip" type="button" disabled={pending || catalogPending} onClick={() => fillDemoInput()}>Asthma</button>
                     : <>
-                      {quickFillGroups.map(group => <div className="input-presets" role="group" aria-label={group.label} key={group.label}>
+                      {hostedDemo
+                        ? <button className="chip" type="button" disabled={pending || catalogPending} onClick={() => fillDemoInput()}>Asthma</button>
+                        : quickFillGroups.map(group => <div className="input-presets" role="group" aria-label={group.label} key={group.label}>
                         <span className="supporting">{group.label}</span>
                         {group.conditions.map(name => <button className="chip" type="button" disabled={pending || catalogPending} key={name}
                           onClick={() => fillDemoInput(name)}>{name}</button>)}
                       </div>)}
                       <div className="input-presets" role="group" aria-label="County examples">
                         <span className="supporting">County examples</span>
-                        {["Asthma", "COPD"].map(name => <button className="chip" type="button" disabled={pending || catalogPending} key={name}
+                        {(hostedDemo ? ["Asthma"] : ["Asthma", "COPD"]).map(name => <button className="chip" type="button" disabled={pending || catalogPending} key={name}
                           onClick={() => fillDemoInput(name, "26163")}>{name} + Wayne County</button>)}
                       </div>
                     </>}
@@ -369,6 +371,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
               {notice === "empty" && <Notice>Enter a condition to start a briefing.</Notice>}
               {notice === "unresolved" && <Notice>{showScenarios
                 ? "The simulated scenarios support adult asthma."
+                : hostedDemo ? "The public demo supports adult asthma."
                 : "We couldn’t match that condition. Try a specific diagnosis or browse supported conditions."}</Notice>}
               {notice === "catalog_error" && <Notice tone="error">The condition list couldn’t load. Try Browse supported conditions again.</Notice>}
               {options.length > 0 && <section className="condition-options" aria-labelledby="condition-options-heading">
@@ -383,7 +386,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
                   <span className="supporting">{option.coverage === "pilot" ? "Guideline and FDA evidence" : "Trial evidence only"}</span>
                 </button>)}
               </section>}
-              {showScenarios && <p className="supporting">Simulated recovery scenarios use the adult asthma packet. <a href="/">Open live condition briefings</a> to use another condition.</p>}
+              {showScenarios && <p className="supporting">Simulated recovery scenarios use the adult asthma packet. <a href="/">Open live condition briefings</a>{!hostedDemo && " to use another condition"}.</p>}
               {showScenarios && <div className="demo-controls"><label htmlFor="demo">Simulated scenario</label>
                 <select id="demo" value={scenario} disabled={pending} onChange={event => { setScenario(event.target.value as Scenario); clearRun(); }}>
                   {scenarios.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}

@@ -86,6 +86,11 @@ def ollama_url() -> str:
     return os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 
 
+def ollama_thread_options() -> dict[str, int]:
+    threads = os.getenv("BRIEFING_OLLAMA_THREADS")
+    return {"num_thread": int(threads)} if threads else {}
+
+
 class EmbeddingFailed(RuntimeError):
     pass
 
@@ -97,8 +102,12 @@ class GuidelineIndex:
         self.scope = scope
         self.pack = guideline_pack(scope.conditionId)
         prefix = "adult_asthma_" if scope == ASTHMA_SCOPE else f"{scope.conditionId}_"
-        contents = json.dumps([self.model, [entry.model_dump(mode="json") for entry in self.pack]])
-        self.collection = prefix + hashlib.sha256(contents.encode()).hexdigest()[:16]
+        self.embedding_limits = {"num_batch": 256, "num_ctx": 1024} if ollama_thread_options() else {}
+        contents = [self.model, [entry.model_dump(mode="json") for entry in self.pack]]
+        if self.embedding_limits:
+            contents.append(self.embedding_limits)
+        fingerprint = json.dumps(contents)
+        self.collection = prefix + hashlib.sha256(fingerprint.encode()).hexdigest()[:16]
 
     def embed(self, texts: list[str], *, purpose: str) -> list[list[float]]:
         def decode(response: httpx.Response) -> list[list[float]]:
@@ -117,10 +126,13 @@ class GuidelineIndex:
             return vectors
 
         timeout = 20
+        body = {"model": self.model, "input": texts}
+        if self.embedding_limits:
+            body["options"] = {**ollama_thread_options(), **self.embedding_limits}
         return call_source(
             "ollama.embed",
             lambda: httpx.post(
-                f"{ollama_url()}/api/embed", json={"model": self.model, "input": texts}, timeout=timeout,
+                f"{ollama_url()}/api/embed", json=body, timeout=timeout,
             ),
             decode,
             timeout_seconds=timeout,

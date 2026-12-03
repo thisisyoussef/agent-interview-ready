@@ -54,6 +54,40 @@ def test_catalog_resolves_aliases_and_requires_phenotype_selection(monkeypatch, 
         assert conflict.status_code == 409
 
 
+def test_hosted_catalog_and_run_results_exclude_pilot_evidence(monkeypatch, tmp_path):
+    monkeypatch.setenv("BRIEFING_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("BRIEFING_API_TOKEN", "hosted-check")
+    headers = {"Authorization": "Bearer hosted-check"}
+    profile = PROFILES["copd"]
+    queue = RunQueue(tmp_path / "runs.sqlite")
+    run = queue.enqueue(scope=profile.scope)
+    claimed = queue.claim()
+    guideline = guideline_pack("copd")[0]
+    approval, fda = approval_evidence("copd")
+    brief = Brief(
+        condition=profile.scope.condition, scope=profile.scope, generatedAt=NOW, snapshotDate=NOW,
+        care=None, additionalCare=[], approval=approval, trials=[],
+        evidence={guideline.id: guideline, fda.id: fda}, registry="no_matches",
+        activity={
+            "tool": "search_clinical_trials", "selection": "default",
+            "arguments": {"condition": profile.registry_query, "population": "adult-inclusive"},
+            "candidates": 0, "registryProcessedAt": None,
+        },
+    )
+    assert queue.finish(claimed, brief)
+    assert queue.read(run.id).brief.evidence == brief.evidence
+    with TestClient(app) as client:
+        assert client.get("/conditions").status_code == 401
+        catalog = client.get("/conditions", headers=headers).json()
+        assert [option["scope"]["conditionId"] for option in catalog["options"]] == ["asthma"]
+        for condition in ("COPD", "HFpEF", "T2DM", "CKD"):
+            resolution = client.get("/conditions", params={"q": condition}, headers=headers)
+            assert resolution.json() == {"status": "unresolved", "options": []}
+            assert client.post("/runs", json={"condition": condition}, headers=headers).status_code == 422
+        assert client.post("/runs", json={"conditionId": "copd"}, headers=headers).status_code == 422
+        assert client.get(f"/runs/{run.id}", headers=headers).json() == {"detail": "Briefing run not found."}
+
+
 def test_saved_results_and_reclaimed_checkpoints_are_scoped(monkeypatch, tmp_path):
     now = 200
     monkeypatch.setattr("briefing.queue.time.time", lambda: now)
