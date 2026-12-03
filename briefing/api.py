@@ -20,7 +20,9 @@ def start_run(request: RunRequest, response: Response) -> RunView:
     # Only exact aliases for the reviewed population can reach the queue.
     if request.condition.strip().casefold() not in {"asthma", "adult asthma"}:
         raise HTTPException(status_code=422, detail="This briefing supports adult asthma.")
-    run = queue_at(state_dir()).enqueue(request.countyFips)
+    run = queue_at(state_dir()).enqueue(request.countyFips, str(request.requestId) if request.requestId else None)
+    if run is None:
+        raise HTTPException(status_code=409, detail="This run ID already belongs to a different request.")
     response.headers["Location"] = f"/runs/{run.id}"
     return run
 

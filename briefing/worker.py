@@ -39,8 +39,11 @@ def main():
                 time.sleep(0.4)
                 continue
             try:
-                graph = build_workflow(index, queue.latest_live_registry,
-                                       lambda value: queue.save_checkpoint(claim, value), claim.county_fips)
+                graph = build_workflow(
+                    index, queue.latest_live_registry,
+                    lambda value: queue.save_checkpoint(claim, value), claim.county_fips,
+                    record_stage=lambda stage: queue.record_stage(claim, stage),
+                )
                 checkpoint = Checkpoint.model_validate_json(claim.checkpoint) if claim.checkpoint else None
                 brief = graph.invoke({"checkpoint": checkpoint})["brief"]
                 if queue.finish(claim, brief):

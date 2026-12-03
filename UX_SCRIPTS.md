@@ -28,7 +28,7 @@ P0 is required for the demo. P1 is next, P2 is later, and P3 is optional. This d
 #### SCREEN 1 — Condition entry
 
 - The analyst sees “Condition briefing” and “Condition,” enters “Asthma,” and selects [Generate brief].
-- While the app gathers evidence, show “Gathering guidelines and trial records…” If the brief cannot load, show “The brief couldn’t load.” and [Try again].
+- Acknowledge the request immediately and show the current worker-reported stage as it becomes available. Keep the indicator indeterminate and explain longer waits. If the connection is interrupted, [Check briefing status] reconnects to the same run. If the run fails, [Try again] starts a new run with the same inputs.
 
 #### SCREEN 2 — Adult asthma brief
 

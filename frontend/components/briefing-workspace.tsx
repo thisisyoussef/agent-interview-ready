@@ -1,12 +1,28 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition, type FormEvent, type MouseEvent, type ReactNode } from "react";
-import { ArrowRight, BookOpen, Building2, CircleAlert, FileText, FlaskConical, Layers3, Search, X } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
+import { ArrowRight, BookOpen, Building2, CircleAlert, FileText, FlaskConical, Layers3, LoaderCircle, Search, X } from "lucide-react";
 import { generateAdultAsthmaBrief, readBriefing, startBriefing } from "../app/actions";
-import { displayDate, isPersonalRequest, organizationsFor, readFollowUp, trialPhases, type Brief, type Scenario } from "../lib/briefing";
+import { displayDate, isPersonalRequest, organizationsFor, readFollowUp, trialPhases, type Brief, type RunStage, type Scenario } from "../lib/briefing";
 import { EvidencePanel } from "./evidence-panel";
 
-type EntryNotice = "unsupported" | "empty" | "error" | null;
+type EntryNotice = "unsupported" | "empty" | null;
+type RunProblem = "failed" | "submit" | "status" | "waiting";
+
+const stageMessages: Record<RunStage, string> = {
+  guidelines: "Reviewing guideline evidence…",
+  prepare_trial_search: "Preparing the clinical trial search…",
+  trial_search: "Searching ClinicalTrials.gov…",
+  community_burden: "Checking CDC data for your county…",
+  validate_brief: "Assembling the brief and checking citations…",
+};
+
+const problemMessages: Record<RunProblem, string> = {
+  failed: "The briefing run failed. You can try again with the same inputs.",
+  submit: "We couldn’t confirm your request. Try sending it again.",
+  status: "We lost contact with the briefing service. Check the status to reconnect to your run.",
+  waiting: "Your briefing was still in progress at the last check. Check its status to continue.",
+};
 
 const scenarios: { value: Scenario; label: string }[] = [
   { value: "saved", label: "Saved records" },
@@ -28,15 +44,19 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
   const [feedback, setFeedback] = useState("");
   const [scenario, setScenario] = useState<Scenario>("saved");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
-  const [runStage, setRunStage] = useState("");
-  const [resumeRun, setResumeRun] = useState<string | null>(null);
+  const [activity, setActivity] = useState<string | null>(null);
+  const [slow, setSlow] = useState(false);
+  const [runProblem, setRunProblem] = useState<RunProblem | null>(null);
+  const request = useRef<{ id: string; accepted: boolean } | null>(null);
+  const loading = useRef(false);
   const origin = useRef<HTMLButtonElement>(null);
   const entryField = useRef<HTMLInputElement>(null);
   const phaseSelect = useRef<HTMLSelectElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const redirectHeading = useRef<HTMLHeadingElement>(null);
   const focusAfterRequest = useRef(false);
+  const pending = activity !== null;
+  const needsStatusCheck = runProblem === "status" || runProblem === "waiting";
 
   useEffect(() => {
     if (brief && focusAfterRequest.current) {
@@ -68,6 +88,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
   }
 
   function startOver() {
+    if (loading.current) return;
     setBrief(null);
     setCondition("");
     setCountyFips("");
@@ -76,53 +97,74 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
     setRedirect(false);
     setNotice(null);
     setScenario("saved");
-    setResumeRun(null);
+    clearRun();
     resetFilters();
     requestAnimationFrame(() => entryField.current?.focus());
   }
 
-  function load(next: Scenario, refineExisting = false, existingId?: string) {
+  function clearRun() {
+    request.current = null;
+    setRunProblem(null);
+  }
+
+  async function load(next: Scenario, refineExisting = false) {
+    if (loading.current) return;
+    loading.current = true;
     setNotice(null);
     setRedirect(false);
-    startTransition(async () => {
-      try {
-        let result: Brief | null;
-        if (showScenarios) {
-          result = await generateAdultAsthmaBrief(next);
-        } else {
-          setRunStage("Queueing briefing…");
-          let run = existingId ? await readBriefing(existingId) : await startBriefing(countyFips);
-          setResumeRun(run.id);
-          const deadline = Date.now() + 120_000;
-          while (run.status === "queued" || run.status === "running") {
-            setRunStage(run.status === "queued" ? "Briefing queued…" : "Gathering guidelines and live trial records…");
-            if (Date.now() >= deadline) throw new Error("Briefing still pending");
-            await new Promise(resolve => setTimeout(resolve, 750));
-            run = await readBriefing(run.id);
+    setRunProblem(null);
+    setActivity(request.current?.accepted ? "Checking briefing status…" : "Starting your briefing…");
+    const slowTimer = window.setTimeout(() => setSlow(true), 12_000);
+    try {
+      let result: Brief | null;
+      if (showScenarios) {
+        result = await generateAdultAsthmaBrief(next);
+      } else {
+        const submission = request.current ??= { id: crypto.randomUUID(), accepted: false };
+        let run = submission.accepted ? await readBriefing(submission.id) : await startBriefing(submission.id, countyFips);
+        submission.id = run.id;
+        submission.accepted = true;
+        const deadline = Date.now() + 120_000;
+        while (run.status === "queued" || run.status === "running") {
+          if (Date.now() >= deadline) {
+            setRunProblem("waiting");
+            return;
           }
-          setResumeRun(null);
-          result = run.brief;
+          setActivity(run.status === "queued" ? "Briefing queued…"
+            : run.stage ? stageMessages[run.stage] : "Working on your briefing…");
+          await new Promise(resolve => setTimeout(resolve, 750));
+          run = await readBriefing(submission.id);
         }
-        if (!result) {
-          setNotice("error");
-          return;
-        }
-        setCondition("");
-        focusAfterRequest.current = !refineExisting;
-        if (refineExisting && selected && !result.evidence[selected.id]) setSelectedId(null);
-        setBrief(result);
-        if (refineExisting && status && !result.trials.some(trial => trial.status === status)) setStatus("");
-        if (refineExisting) requestAnimationFrame(() => phaseSelect.current?.focus());
-      } catch {
-        setNotice("error");
-      } finally {
-        setRunStage("");
+        request.current = null;
+        result = run.brief;
       }
-    });
+      if (!result) {
+        setRunProblem("failed");
+        return;
+      }
+      setCondition("");
+      focusAfterRequest.current = !refineExisting;
+      if (refineExisting && selected && !result.evidence[selected.id]) setSelectedId(null);
+      setBrief(result);
+      if (refineExisting && status && !result.trials.some(trial => trial.status === status)) setStatus("");
+      if (refineExisting) requestAnimationFrame(() => phaseSelect.current?.focus());
+    } catch {
+      setRunProblem(showScenarios ? "failed" : request.current?.accepted ? "status" : "submit");
+    } finally {
+      window.clearTimeout(slowTimer);
+      setSlow(false);
+      setActivity(null);
+      loading.current = false;
+    }
   }
 
   function submitCondition(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (loading.current) return;
+    if (runProblem) {
+      load(scenario);
+      return;
+    }
     const value = condition.trim();
     if (isPersonalRequest(value)) {
       setCondition("");
@@ -141,7 +183,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
     setCondition("Asthma");
     setCountyFips(fips);
     setNotice(null);
-    setResumeRun(null);
+    clearRun();
     setRedirect(false);
   }
 
@@ -205,13 +247,13 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
             <div className="entry-input">
               <Search size={19} aria-hidden="true" />
               <input id="condition" ref={entryField} value={condition} maxLength={180} placeholder="e.g. Asthma" disabled={pending}
-                onChange={event => { setCondition(event.target.value); setNotice(null); setResumeRun(null); }} />
+                onChange={event => { setCondition(event.target.value); setNotice(null); clearRun(); }} />
             </div>
             {!showScenarios && <>
               <label htmlFor="county-fips">County FIPS code (optional)</label>
               <div className="entry-input">
                 <input id="county-fips" inputMode="numeric" pattern="[0-9]{5}" maxLength={5} placeholder="e.g. 26163" disabled={pending}
-                  value={countyFips} onChange={event => { setCountyFips(event.target.value); setNotice(null); setResumeRun(null); }} />
+                  value={countyFips} onChange={event => { setCountyFips(event.target.value); setNotice(null); clearRun(); }} />
               </div>
             </>}
             <div className="input-presets" role="group" aria-label="Demo input presets">
@@ -221,19 +263,19 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
                 Asthma + Wayne County
               </button>}
             </div>
-            <button className="button primary" type="submit" disabled={pending}>Generate brief <ArrowRight size={17} aria-hidden="true" /></button>
+            <button className="button primary" type="submit" disabled={pending}>
+              {pending ? "Generating brief…" : needsStatusCheck ? "Check briefing status" : runProblem ? "Try again" : "Generate brief"}
+              {!pending && <ArrowRight size={17} aria-hidden="true" />}
+            </button>
+            <RunFeedback activity={activity} slow={slow} problem={runProblem} />
             <p className="supporting">Coverage available for adult asthma and U.S. care.</p>
           </form>
-          {pending && <p role="status">{runStage || "Gathering guidelines and trial records…"}</p>}
           {notice === "empty" && <Notice>Enter a condition to start a briefing.</Notice>}
           {notice === "unsupported" && <Notice>Guideline coverage is available for adult asthma.
             <button type="button" className="button secondary" onClick={() => load(scenario)}>Use adult asthma</button>
           </Notice>}
-          {notice === "error" && <Notice tone="error">The brief couldn’t load.
-            <button type="button" className="button secondary" disabled={pending} onClick={() => load(scenario, false, resumeRun ?? undefined)}>{resumeRun ? "Check briefing status" : "Try again"}</button>
-          </Notice>}
           {showScenarios && <div className="demo-controls"><label htmlFor="demo">Simulated scenario</label>
-            <select id="demo" value={scenario} onChange={event => setScenario(event.target.value as Scenario)}>
+            <select id="demo" value={scenario} disabled={pending} onChange={event => { setScenario(event.target.value as Scenario); clearRun(); }}>
               {scenarios.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
             </select></div>}
         </section>}
@@ -314,9 +356,11 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
                 {brief.registry === "outage" || brief.registry === "fallback" ? <Notice tone="error">
                   <strong>The trial registry is unavailable.</strong>
                   {snapshotVisible && <p>Showing saved records from {displayDate(brief.snapshotDate)}.</p>}
-                  <button type="button" className="button secondary" disabled={pending} onClick={() => load("saved", true, resumeRun ?? undefined)}>{pending ? runStage || "Retrying…" : resumeRun ? "Check briefing status" : "Retry trial search"}</button>
+                  <button type="button" className="button secondary" disabled={pending} onClick={() => load("saved", true)}>
+                    {pending ? "Retrying…" : needsStatusCheck ? "Check briefing status" : "Retry trial search"}
+                  </button>
                 </Notice> : snapshotVisible && <p className="supporting">Saved records from {displayDate(brief.snapshotDate)}.</p>}
-                {notice === "error" && <Notice tone="error">The trial shortlist couldn’t reload. Retry the search to try again.</Notice>}
+                <RunFeedback activity={activity} slow={slow} problem={runProblem} />
 
                 <div className="filters">
                   <label htmlFor="trial-phase">Phase<select id="trial-phase" ref={phaseSelect} value={phase} onChange={event => changeFilters(event.target.value, status)}>
@@ -403,4 +447,14 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
 
 function Notice({ children, tone = "neutral" }: { children: ReactNode; tone?: "neutral" | "error" }) {
   return <div className={"notice " + tone} role="status"><CircleAlert size={18} aria-hidden="true" /><div>{children}</div></div>;
+}
+
+function RunFeedback({ activity, slow, problem }: { activity: string | null; slow: boolean; problem: RunProblem | null }) {
+  return <div role="status" aria-atomic="true" className={problem ? "run-feedback error" : "run-feedback"}>
+    {activity && <>
+      <LoaderCircle className="run-spinner" size={19} aria-hidden="true" />
+      <div><p>{activity}</p>{slow && <p className="supporting">Still working. Keep this tab open to see the result.</p>}</div>
+    </>}
+    {problem && <><CircleAlert size={19} aria-hidden="true" /><p>{problemMessages[problem]}</p></>}
+  </div>;
 }

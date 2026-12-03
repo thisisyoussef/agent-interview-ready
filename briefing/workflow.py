@@ -7,7 +7,7 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, ValidationError
 
 from briefing.burden import county_burden
-from briefing.contracts import Brief, Burden, CareClaim, Evidence, RegistryResult, ResearchActivity, SearchArgs
+from briefing.contracts import Brief, Burden, CareClaim, Evidence, RegistryResult, ResearchActivity, RunStage, SearchArgs
 from briefing.evidence import GuidelineIndex, approval_evidence, ollama_url
 from briefing.registry import search_clinical_trials, study_evidence
 
@@ -62,15 +62,23 @@ def select_search() -> tuple[SearchArgs, Literal["model", "default"]]:
 
 
 def build_workflow(index: GuidelineIndex, saved: Callable[[], RegistryResult | None],
-                   persist: Callable[[str], bool], county_fips: str | None = None):
+                   persist: Callable[[str], bool], county_fips: str | None = None, *,
+                   record_stage: Callable[[RunStage], bool] | None = None):
+    def begin(stage: RunStage):
+        if record_stage is not None and not record_stage(stage):
+            raise RuntimeError("Run lease expired before the next stage")
+
     def collect(state: State):
         if state.get("checkpoint"):
             return {}
+        begin("guidelines")
         try:
             guideline = index.retrieve()
         except (httpx.HTTPError, KeyError, ValueError, RuntimeError):
             guideline = []
+        begin("prepare_trial_search")
         arguments, selection = select_search()
+        begin("trial_search")
         try:
             registry = search_clinical_trials(arguments)
         except (httpx.HTTPError, KeyError, TypeError, ValueError, ValidationError):
@@ -81,6 +89,8 @@ def build_workflow(index: GuidelineIndex, saved: Callable[[], RegistryResult | N
                 if previous and now - previous.retrievedAt <= timedelta(days=7)
                 else RegistryResult(trials=[], retrievedAt=now, mode="unavailable")
             )
+        if county_fips:
+            begin("community_burden")
         checkpoint = Checkpoint(
             guideline=guideline, registry=registry, arguments=arguments, selection=selection,
             burden=county_burden(county_fips),
@@ -90,6 +100,7 @@ def build_workflow(index: GuidelineIndex, saved: Callable[[], RegistryResult | N
         return {"checkpoint": checkpoint}
 
     def compose(state: State):
+        begin("validate_brief")
         checkpoint = state["checkpoint"]
         assert checkpoint is not None
         registry = checkpoint.registry
