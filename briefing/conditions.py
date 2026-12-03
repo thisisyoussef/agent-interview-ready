@@ -1,5 +1,6 @@
 """Local condition terminology and approved registry queries for adult briefs."""
 
+import os
 import re
 from dataclasses import dataclass
 
@@ -152,6 +153,11 @@ AMBIGUOUS = {
     "diabetes mellitus": ("type-2-diabetes", "type-1-diabetes"),
     "lung cancer": ("nsclc",),
 }
+
+
+def hosted_scope() -> ConditionScope | None:
+    """The authenticated public demo only serves the reviewed asthma scope."""
+    return ASTHMA_SCOPE if os.getenv("BRIEFING_API_TOKEN") else None
 
 
 def resolve_condition(text: str) -> tuple[bool, list[ConditionProfile]]:

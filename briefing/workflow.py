@@ -13,7 +13,7 @@ from briefing.contracts import (
     ASTHMA_SCOPE, ConditionScope,
     Brief, Burden, CareClaim, Evidence, Operation, OperationOutcome, RegistryResult, ResearchActivity, RunStage, SearchArgs,
 )
-from briefing.evidence import EmbeddingFailed, GuidelineIndex, approval_evidence, ollama_url
+from briefing.evidence import EmbeddingFailed, GuidelineIndex, approval_evidence, ollama_thread_options, ollama_url
 from briefing.registry import search_clinical_trials, study_evidence
 from briefing.source_http import EmptySourceResponse, call_source
 from briefing.telemetry import LeaseExpired, span, trace_execution
@@ -76,7 +76,7 @@ def select_search(profile: ConditionProfile = PROFILES["asthma"]) -> tuple[Searc
                 "model": model,
                 "stream": False,
                 "think": False,
-                "options": {"temperature": 0, "num_predict": 96, "num_ctx": 2048},
+                "options": {"temperature": 0, "num_predict": 96, "num_ctx": 2048, **ollama_thread_options()},
                 "format": schema,
                 "messages": [
                     {"role": "system", "content":

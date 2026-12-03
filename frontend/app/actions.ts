@@ -20,12 +20,21 @@ function apiUrl(path: string) {
   return (process.env.BRIEFING_API_URL ?? "http://127.0.0.1:8765").replace(/\/$/, "") + path;
 }
 
+function apiHeaders() {
+  const headers = new Headers({ "Content-Type": "application/json" });
+  const token = process.env.BRIEFING_API_TOKEN;
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  return headers;
+}
+
 export async function findCondition(query: string): Promise<ConditionResolution> {
   if (typeof query !== "string" || query.length > 180 || isPersonalRequest(query)) {
     return { status: "unresolved", options: [] };
   }
   const response = await fetch(apiUrl("/conditions?" + new URLSearchParams({ q: query })), {
+    headers: apiHeaders(),
     cache: "no-store",
+    redirect: "error",
     signal: AbortSignal.timeout(5000),
   });
   if (!response.ok) throw new Error("Could not resolve the condition");
@@ -38,9 +47,10 @@ export async function startBriefing(scope: ConditionScope, requestId: string, co
   if (countyFips && !/^\d{5}$/.test(countyFips)) throw new Error("Invalid county FIPS");
   const response = await fetch(apiUrl("/runs"), {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: apiHeaders(),
     body: JSON.stringify({ conditionId, population, careJurisdiction, approvalJurisdiction, trialGeography, requestId, countyFips: countyFips || undefined }),
     cache: "no-store",
+    redirect: "error",
     signal: AbortSignal.timeout(5000),
   });
   if (!response.ok) throw new Error("Could not queue the briefing");
@@ -50,7 +60,9 @@ export async function startBriefing(scope: ConditionScope, requestId: string, co
 export async function readBriefing(id: string): Promise<Run> {
   runId.parse(id);
   const response = await fetch(apiUrl("/runs/" + id), {
+    headers: apiHeaders(),
     cache: "no-store",
+    redirect: "error",
     signal: AbortSignal.timeout(5000),
   });
   if (!response.ok) throw new Error("Could not read the briefing");

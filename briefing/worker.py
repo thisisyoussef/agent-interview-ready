@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 from langsmith import Client
 from qdrant_client import QdrantClient
 
-from briefing.conditions import PROFILES
+from briefing.conditions import PROFILES, hosted_scope
 from briefing.contracts import Brief
 from briefing.evidence import GuidelineIndex
 from briefing.queue import Claim, RunQueue, state_dir
@@ -104,10 +104,11 @@ def main():
     directory.mkdir(parents=True, exist_ok=True)
     index_client = QdrantClient(path=str(directory / "qdrant"))
     try:
+        allowed = hosted_scope()
         indexes = {
             condition_id: GuidelineIndex(index_client, profile.scope)
             for condition_id, profile in PROFILES.items()
-            if profile.scope.evidencePackVersion
+            if profile.scope.evidencePackVersion and (allowed is None or profile.scope == allowed)
         }
         for condition_id, index in indexes.items():
             try:
@@ -129,6 +130,9 @@ def main():
             claim = queue.claim()
             if claim is None:
                 time.sleep(0.4)
+                continue
+            if allowed is not None and claim.scope != allowed:
+                publish_run(queue, claim, None)
                 continue
             execute_claim(queue, claim, indexes, langsmith)
     finally:

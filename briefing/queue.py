@@ -19,6 +19,10 @@ def state_dir() -> Path:
     return Path(os.getenv("BRIEFING_STATE_DIR", ".briefing-state")).resolve()
 
 
+class RunLimitReached(Exception):
+    pass
+
+
 @dataclass(frozen=True)
 class Claim:
     id: str
@@ -62,26 +66,41 @@ class RunQueue:
         finally:
             db.close()
 
-    def enqueue(self, county_fips: str | None = None, scope: ConditionScope = ASTHMA_SCOPE, *, request_id: str | None = None) -> RunView | None:
+    def enqueue(self, county_fips: str | None = None, scope: ConditionScope = ASTHMA_SCOPE, *,
+                request_id: str | None = None, hourly_limit: int | None = None) -> RunView | None:
         run_id = request_id or str(uuid4())
         with self.connection() as db:
-            inserted = db.execute("""
-                INSERT INTO runs (id, created, county_fips, scope, registry_key) VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO NOTHING
-            """, (run_id, time.time(), county_fips, scope.model_dump_json(), scope.registry_key))
-            if inserted.rowcount == 1:
-                return RunView(id=run_id, status="queued")
+            db.execute("BEGIN IMMEDIATE")
             row = db.execute("""
-                SELECT id, status, brief, stage, lease, scope FROM runs WHERE id = ? AND county_fips IS ?
-            """, (run_id, county_fips)).fetchone()
-        if row is None or (ConditionScope.model_validate_json(row["scope"]) if row["scope"] else ASTHMA_SCOPE) != scope:
-            return None
-        return self._view(row)
+                SELECT id, status, brief, stage, lease, county_fips, scope FROM runs WHERE id = ?
+            """, (run_id,)).fetchone()
+            if row is not None:
+                if row["county_fips"] != county_fips or self._scope(row) != scope:
+                    return None
+                return self._view(row)
+            now = time.time()
+            if hourly_limit is not None:
+                recent = db.execute("SELECT COUNT(*) FROM runs WHERE created > ?", (now - 3600,)).fetchone()[0]
+                if recent >= hourly_limit:
+                    raise RunLimitReached
+            db.execute("""
+                INSERT INTO runs (id, created, county_fips, scope, registry_key) VALUES (?, ?, ?, ?, ?)
+            """, (run_id, now, county_fips, scope.model_dump_json(), scope.registry_key))
+        return RunView(id=run_id, status="queued")
 
-    def read(self, run_id: str) -> RunView | None:
+    def read(self, run_id: str, *, allowed_scope: ConditionScope | None = None) -> RunView | None:
         with self.connection() as db:
-            row = db.execute("SELECT id, status, brief, stage, lease FROM runs WHERE id = ?", (run_id,)).fetchone()
-        return self._view(row)
+            row = db.execute("SELECT id, status, brief, stage, lease, scope FROM runs WHERE id = ?", (run_id,)).fetchone()
+        if row is None or (allowed_scope is not None and self._scope(row) != allowed_scope):
+            return None
+        run = self._view(row)
+        if allowed_scope is not None and run.brief is not None and run.brief.scope != allowed_scope:
+            return None
+        return run
+
+    @staticmethod
+    def _scope(row: sqlite3.Row) -> ConditionScope:
+        return ConditionScope.model_validate_json(row["scope"]) if row["scope"] else ASTHMA_SCOPE
 
     @staticmethod
     def _view(row: sqlite3.Row | None) -> RunView | None:
@@ -112,7 +131,7 @@ class RunQueue:
             """, (token, now + LEASE_SECONDS, now)).fetchone()
         if row is None:
             return None
-        scope = ConditionScope.model_validate_json(row["scope"]) if row["scope"] else ASTHMA_SCOPE
+        scope = self._scope(row)
         return Claim(
             row["id"], token, row["checkpoint"], row["county_fips"], scope, row["attempts"],
             max(0, now - row["created"]),
