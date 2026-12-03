@@ -1,5 +1,13 @@
 # Universal condition briefing support
 
+## Open lookup and live collection
+
+Scopeleaf accepts named conditions beyond the example catalog in the local and hosted application paths. Curated aliases and subtype choices remain available. A confirmed new name uses a bounded search for interventional treatment trials with adult eligibility. Each live run creates a dated pack from MedlinePlus, PubMed, and openFDA. Packs retain original links, available source dates, retrieval times, and an independent outcome for each source.
+
+The API recomputes the condition selected by the analyst before enqueuing a run. The worker can restore that scope and its pack after a lease reclaim. Trial fallback remains keyed by condition, population, jurisdiction, geography, and registry policy. Published care recommendations and verified U.S. approvals still use reviewed evidence. Automatically collected topics, indexed literature, and drug labels are available for inspection. The clinical sign-off gate for displaying the local pilot claims publicly still applies.
+
+The original pilot and delivery plan below records how the example catalog and reviewed evidence were introduced. The [runtime documentation](../README.md#runtime-boundaries) describes the current implementation.
+
 ## Pilot delivery
 
 The local catalog supports 17 adult conditions. Asthma, COPD, HFpEF, type 2 diabetes, and chronic kidney disease have source-linked guideline and FDA evidence. The other 12 conditions have registry and organization evidence with explicit care and FDA coverage gaps. The clinical summaries for COPD, HFpEF, type 2 diabetes, and CKD are visible in the local app with a pending review label. Independent clinical sign-off remains a release gate for wider use. [VA/DoD COPD guideline](https://www.healthquality.va.gov/HEALTHQUALITY/guidelines/CD/copd/COPD-CPG_2026-CPG_final_20261007.pdf#page=39) · [AHA/ACC/HFSA guideline](https://professional.heart.org/en/-/media/832EA0F4E73948848612F228F7FA2D35.pdf#page=111) · [ADA 2026 standards](https://diabetesjournals.org/care/article/49/Supplement_1/S183/163934) · [KDIGO CKD guideline](https://kdigo.org/wp-content/uploads/2024/03/KDIGO-2024-CKD-Guideline.pdf#page=103)

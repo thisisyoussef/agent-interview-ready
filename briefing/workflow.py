@@ -11,10 +11,11 @@ from briefing.burden import county_burden
 from briefing.conditions import PROFILES, ConditionProfile
 from briefing.contracts import (
     ASTHMA_SCOPE, ConditionScope,
-    Brief, Burden, CareClaim, Evidence, Operation, OperationOutcome, RegistryResult, ResearchActivity, RunStage, SearchArgs,
+    Brief, Burden, CareClaim, CollectedPack, Evidence, Operation, OperationOutcome, RegistryResult,
+    ResearchActivity, RunStage, SearchArgs,
 )
 from briefing.evidence import EmbeddingFailed, GuidelineIndex, approval_evidence, ollama_thread_options, ollama_url
-from briefing.registry import search_clinical_trials, study_evidence
+from briefing.registry import search_clinical_trials, study_evidence, study_searches
 from briefing.source_http import EmptySourceResponse, call_source
 from briefing.telemetry import LeaseExpired, span, trace_execution
 
@@ -25,6 +26,8 @@ SNAPSHOT_MAX_AGE = timedelta(days=7)
 class Checkpoint(BaseModel):
     scope: ConditionScope = ASTHMA_SCOPE
     guideline: list[Evidence]
+    collectedPack: CollectedPack | None = None
+    publicEvidence: list[Evidence] = Field(default_factory=list)
     registry: RegistryResult
     arguments: SearchArgs
     selection: Literal["model", "default"]
@@ -46,6 +49,8 @@ class SearchDecision(BaseModel):
 
 def select_search(profile: ConditionProfile = PROFILES["asthma"]) -> tuple[SearchArgs, OperationOutcome]:
     default = SearchArgs(condition=profile.registry_query, population="adult-inclusive")
+    if profile.is_lookup:
+        return default, "skipped"
     schema = SearchDecision.model_json_schema()
     schema["$defs"]["SearchArgs"]["properties"]["condition"]["const"] = default.condition
 
@@ -107,6 +112,7 @@ def select_search(profile: ConditionProfile = PROFILES["asthma"]) -> tuple[Searc
 def build_workflow(index: GuidelineIndex | None, saved: Callable[[], RegistryResult | None],
                    persist: Callable[[str], bool], county_fips: str | None = None,
                    profile: ConditionProfile = PROFILES["asthma"], *,
+                   collect_public: Callable[[ConditionProfile], tuple[CollectedPack, list[Evidence]]] | None = None,
                    record_stage: Callable[[RunStage], bool] | None = None):
     scope = profile.scope
 
@@ -146,17 +152,21 @@ def build_workflow(index: GuidelineIndex | None, saved: Callable[[], RegistryRes
                     "index_query_failed" if outcomes["queryEmbedding"] == "available" else "embedding_unavailable"
                 )
 
+        pack, public_evidence = collect_public(profile) if collect_public else (None, [])
+        if pack:
+            outcomes.update({provider: result.status for provider, result in pack.sources.items()})
+
         with span("select_trial_tool", inputs={"offered_tool": TOOL}) as output:
             begin("prepare_trial_search")
             arguments, tool_outcome = select_search(profile)
             selection = "model" if tool_outcome == "available" else "default"
-            output.update(
-                status="ok", model_outcome=tool_outcome, selection=selection,
-                validated_arguments={"condition": arguments.condition, "population": arguments.population},
-            )
+            output.update(status="ok", model_outcome=tool_outcome, selection=selection)
+            if not profile.is_lookup:
+                output["validated_arguments"] = arguments.model_dump()
         outcomes["toolSelection"] = tool_outcome
         with span("search_trials", inputs={
-            "condition": arguments.condition, "population": arguments.population,
+            **({"condition": arguments.condition} if not profile.is_lookup else {}),
+            "population": arguments.population,
             "snapshot_max_age_days": SNAPSHOT_MAX_AGE.days,
         }) as output:
             begin("trial_search")
@@ -165,9 +175,10 @@ def build_workflow(index: GuidelineIndex | None, saved: Callable[[], RegistryRes
             except httpx.HTTPError:
                 registry = RegistryResult(
                     trials=[], retrievedAt=datetime.now(timezone.utc), mode="unavailable",
-                    outcomes={"phase3Search": "failed", "phase2Search": "failed", "registryVersion": "skipped"},
+                    outcomes={operation: "failed" for operation in study_searches(profile).values()},
                 )
-            if profile.include_unphased and registry.mode == "unavailable":
+                registry.outcomes["registryVersion"] = "skipped"
+            if profile.include_unphased and not profile.is_lookup and registry.mode == "unavailable":
                 registry.outcomes.setdefault("unphasedSearch", "skipped")
             outcomes.update(registry.outcomes)
             snapshot = "not_needed"
@@ -197,6 +208,7 @@ def build_workflow(index: GuidelineIndex | None, saved: Callable[[], RegistryRes
             output.update(status="ok", burden_status=burden.status)
         checkpoint = Checkpoint(
             scope=scope, guideline=guideline, registry=registry, arguments=arguments,
+            collectedPack=pack, publicEvidence=public_evidence,
             selection=selection,
             burden=burden, outcomes=outcomes,
         )
@@ -211,13 +223,16 @@ def build_workflow(index: GuidelineIndex | None, saved: Callable[[], RegistryRes
         checkpoint = state["checkpoint"]
         assert checkpoint is not None
         registry = checkpoint.registry
-        approval, fda = approval_evidence(scope.conditionId) or (None, None)
+        approval_record = approval_evidence(scope.conditionId) if scope.evidencePackVersion else None
+        approval, fda = approval_record or (None, None)
         care = [
             CareClaim(text=next(field.value for field in source.fields if field.label == "Reviewed summary"),
                       citationId=source.id)
             for source in checkpoint.guideline
         ]
-        sources = [*checkpoint.guideline, *(study_evidence(trial, registry) for trial in registry.trials)]
+        sources = [
+            *checkpoint.guideline, *checkpoint.publicEvidence, *(study_evidence(trial, registry) for trial in registry.trials),
+        ]
         if fda:
             sources.append(fda)
         if checkpoint.burden.evidence:
@@ -233,10 +248,9 @@ def build_workflow(index: GuidelineIndex | None, saved: Callable[[], RegistryRes
                 status = "live" if registry.trials else "no_matches"
         return {"brief": Brief(
             condition=scope.condition, scope=scope,
-            careNote=None if scope.evidencePackVersion else
-            "This app has no curated guideline for this condition. Trial and organization evidence is shown when available.",
             generatedAt=datetime.now(timezone.utc), snapshotDate=registry.retrievedAt,
             care=care[0] if care else None, additionalCare=care[1:], approval=approval, trials=registry.trials,
+            collectedPack=checkpoint.collectedPack,
             burden=checkpoint.burden,
             evidence={source.id: source for source in sources}, registry=status,
             activity=ResearchActivity(

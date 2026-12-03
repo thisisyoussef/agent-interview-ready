@@ -13,6 +13,8 @@ Open checkboxes are implementation acceptance criteria. See the [PRD](PRD.md) an
 - [ ] While a brief generates or refreshes, show the current research phase and an estimated time remaining. Keep the current phase visible if it outlasts the estimate.
 - [ ] The overview has three takeaways, one for each section. If included, “What to watch” has supporting evidence.
 - [ ] A displayed study has phase, registry status, record update date, and a working NCT link. Each displayed organization is deduplicated and linked to the studies that establish its role.
+- [ ] An analyst can confirm a named condition outside the examples and generate a dated pack with linked public sources. Missing sources and outages are visible in the resulting brief.
+- [ ] The pack can include MedlinePlus topics, PubMed references, and drug labels from openFDA. Each source retains its provenance. Collected references carry no automatically verified approval or adult care recommendation.
 
 **Actor: Clinical-Reviewer · Flow: Verify a claim**
 

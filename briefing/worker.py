@@ -6,9 +6,10 @@ from dotenv import load_dotenv
 from langsmith import Client
 from qdrant_client import QdrantClient
 
-from briefing.conditions import PROFILES, hosted_scope
+from briefing.conditions import PROFILES, profile_for_scope, scope_visible
 from briefing.contracts import Brief
 from briefing.evidence import GuidelineIndex
+from briefing.public_evidence import collect_public_evidence
 from briefing.queue import Claim, RunQueue, state_dir
 from briefing.telemetry import LeaseExpired, active_trace_id, span, trace_client, trace_execution
 from briefing.workflow import Checkpoint, build_workflow, invoke_workflow
@@ -30,10 +31,10 @@ def publish_run(queue: RunQueue, claim: Claim, brief: Brief | None) -> bool:
 
 
 def execute_claim(queue: RunQueue, claim: Claim, indexes: dict[str, GuidelineIndex], langsmith: Client | None) -> None:
-    profile = PROFILES.get(claim.scope.conditionId)
+    profile = profile_for_scope(claim.scope) if scope_visible(claim.scope) else None
     with trace_execution("briefing.worker_run", langsmith, inputs={
         "trace_schema_version": 2,
-        "condition_id": profile.scope.conditionId if profile else None,
+        "condition_id": profile.scope.conditionId if profile and not profile.is_lookup else None,
         "registry_policy_version": profile.scope.registryPolicyVersion if profile else None,
         "evidence_pack_version": profile.scope.evidencePackVersion if profile else None,
         "county_requested": claim.county_fips is not None,
@@ -45,7 +46,7 @@ def execute_claim(queue: RunQueue, claim: Claim, indexes: dict[str, GuidelineInd
         brief = None
         failure_code = None
         try:
-            if profile is None or claim.scope != profile.scope:
+            if profile is None:
                 failure_code = "scope_unavailable"
                 raise ValueError("Queued scope uses a condition policy or evidence pack that is no longer installed")
             checkpoint = None
@@ -59,8 +60,10 @@ def execute_claim(queue: RunQueue, claim: Claim, indexes: dict[str, GuidelineInd
                         raise
                     loaded.update(status="ok", restored=True)
             graph = build_workflow(
-                indexes.get(profile.scope.conditionId), lambda: queue.latest_live_registry(claim.scope),
+                indexes.get(profile.scope.conditionId) if profile.scope.evidencePackVersion else None,
+                lambda: queue.latest_live_registry(claim.scope),
                 lambda value: queue.save_checkpoint(claim, value), claim.county_fips, profile,
+                collect_public=collect_public_evidence,
                 record_stage=lambda stage: queue.record_stage(claim, stage),
             )
             brief = invoke_workflow(graph, checkpoint)
@@ -104,11 +107,10 @@ def main():
     directory.mkdir(parents=True, exist_ok=True)
     index_client = QdrantClient(path=str(directory / "qdrant"))
     try:
-        allowed = hosted_scope()
         indexes = {
             condition_id: GuidelineIndex(index_client, profile.scope)
             for condition_id, profile in PROFILES.items()
-            if profile.scope.evidencePackVersion and (allowed is None or profile.scope == allowed)
+            if profile.scope.evidencePackVersion and scope_visible(profile.scope)
         }
         for condition_id, index in indexes.items():
             try:
@@ -130,9 +132,6 @@ def main():
             claim = queue.claim()
             if claim is None:
                 time.sleep(0.4)
-                continue
-            if allowed is not None and claim.scope != allowed:
-                publish_run(queue, claim, None)
                 continue
             execute_claim(queue, claim, indexes, langsmith)
     finally:

@@ -16,9 +16,11 @@ Show the normalized condition, population, geography for care and approval claim
 
 Use public evidence with source IDs, source dates and retrieval timestamps. Validate citations against the evidence available to that run. Explain material gaps where they appear, including sparse coverage, conflicting guidance, or unavailable sources. Show the age of saved evidence and distinguish a successful empty search from a failed provider request. Keep the briefing for organizational planning. For requests for individual diagnosis, dosing, or treatment selection, offer an evidence-based population overview and direct the person to a clinician for individual decisions.
 
-## Demo scope
+## Condition lookup and evidence packs
 
-Start with adult asthma and U.S. care and approvals as a reversible build default. Accept condition input in the UI and report missing guideline coverage for conditions outside the curated corpus. Use a short follow-up such as “Show only phase 3 trials” to demonstrate reuse of the condition and scope within the session.
+Accept named conditions beyond the example catalog. Preserve known aliases and ask for confirmation of an unfamiliar name. For known ambiguous terms, offer subtype choices and a broad search when the supplied name is specific enough to search. Keep the existing adult population, U.S. care and approvals, and international trial scope. Adult asthma remains the interview example. Use a short follow-up such as “Show only phase 3 trials” to demonstrate reuse of the condition and scope within the session.
+
+Generate a dated source pack on every live run. Collect matching MedlinePlus health topics, PubMed guidelines and systematic reviews, and openFDA drug label references. Show which providers returned evidence, were empty, or were unavailable. Link the original records and show available source dates and retrieval time. Use these sources for discovery and attributed context. Clinical recommendations and verified approval claims require evidence reviewed for the applicable population, indication, and jurisdiction.
 
 Start source selection with these authorities. Confirm the edition, applicable population, and reuse terms before ingestion. Use permitted excerpts or authored summaries with precise citations where redistribution is restricted.
 

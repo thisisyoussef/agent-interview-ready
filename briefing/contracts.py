@@ -4,6 +4,15 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
+LOOKUP_POLICY = "adult-registry-lookup-1"
+COLLECTED_SOURCE_KINDS = {
+    "healthTopics": "Health topic evidence",
+    "practiceLiterature": "Literature evidence",
+    "drugLabels": "Drug label reference",
+}
+
+PackProvider = Literal["healthTopics", "practiceLiterature", "drugLabels"]
+
 
 class EvidenceField(BaseModel):
     label: str
@@ -12,7 +21,10 @@ class EvidenceField(BaseModel):
 
 class Evidence(BaseModel):
     id: str
-    kind: Literal["Guideline evidence", "Study record evidence", "FDA evidence", "CDC evidence"]
+    kind: Literal[
+        "Guideline evidence", "Study record evidence", "FDA evidence", "CDC evidence",
+        "Health topic evidence", "Literature evidence", "Drug label reference",
+    ]
     title: str
     publisher: str
     location: str
@@ -69,7 +81,7 @@ ASTHMA_SCOPE = ConditionScope(
 
 class ConditionOption(BaseModel):
     scope: ConditionScope
-    coverage: Literal["pilot", "registry_only"]
+    coverage: Literal["pilot", "live_sources"]
     countyBurden: bool
 
 
@@ -88,8 +100,29 @@ class SearchArgs(BaseModel):
 OperationOutcome = Literal["available", "empty", "failed", "skipped"]
 Operation = Literal[
     "queryEmbedding", "guidelineSearch", "toolSelection", "phase3Search",
-    "phase2Search", "unphasedSearch", "registryVersion", "countyEstimate",
+    "phase2Search", "unphasedSearch", "conditionSearch", "registryVersion", "countyEstimate",
+    "healthTopics", "practiceLiterature", "drugLabels",
 ]
+
+
+class SourceCoverage(BaseModel):
+    status: Literal["available", "empty", "failed"]
+    citationIds: list[str]
+
+
+class CollectedPack(BaseModel):
+    policyVersion: Literal["public-sources-1"] = "public-sources-1"
+    collectedAt: datetime
+    sources: dict[PackProvider, SourceCoverage]
+
+    @model_validator(mode="after")
+    def validate_coverage(self):
+        if self.sources.keys() != COLLECTED_SOURCE_KINDS.keys():
+            raise ValueError("Missing collected source outcome")
+        for result in self.sources.values():
+            if bool(result.citationIds) != (result.status == "available"):
+                raise ValueError("Collected source outcome differs from its citations")
+        return self
 
 
 class RegistryResult(BaseModel):
@@ -155,6 +188,7 @@ class Sections(BaseModel):
     organizationsInvolved: OrganizationsSection
     regulatoryEvidence: CareClaim | None
     populationBurden: Burden
+    collectedEvidence: CollectedPack | None
 
 
 class Brief(BaseModel):
@@ -170,6 +204,7 @@ class Brief(BaseModel):
     approval: CareClaim | None = None
     trials: list[Trial]
     evidence: dict[str, Evidence]
+    collectedPack: CollectedPack | None = None
     registry: Literal["live", "partial", "no_matches", "outage", "fallback"]
     activity: ResearchActivity
     burden: Burden = Field(default_factory=lambda: Burden(status="not_requested"))
@@ -190,23 +225,31 @@ class Brief(BaseModel):
                     organization.roles.append(entry)
         claims = [self.care, *self.additionalCare] if self.care else self.additionalCare
         guideline_outcome = self.activity.outcomes.get("guidelineSearch")
+        has_guideline_coverage = self.scope.evidencePackVersion is not None
+        trial_scope = (
+            "International interventional studies with adult eligibility across all phases"
+            if self.scope.registryPolicyVersion == LOOKUP_POLICY else "Includes international studies"
+        )
         return Sections(
             standardOfCare=CareSection(
-                status="available" if claims else "insufficient_evidence" if guideline_outcome == "empty" else "unavailable",
+                status="available" if claims else "insufficient_evidence"
+                if not has_guideline_coverage or guideline_outcome == "empty" else "unavailable",
                 claims=claims,
                 note=self.careNote or (
                     "This brief covers selected guideline topics." if claims else
+                    "Scopeleaf has no reviewed guideline summary for this condition and population." if not has_guideline_coverage else
                     "The guideline search found insufficient evidence for a care summary." if guideline_outcome == "empty" else
                     "Guideline retrieval couldn’t complete. Current care is unavailable for this run."
                 ),
             ),
-            emergingTreatments=PipelineSection(status=self.registry, scope="Includes international studies", studies=self.trials),
+            emergingTreatments=PipelineSection(status=self.registry, scope=trial_scope, studies=self.trials),
             organizationsInvolved=OrganizationsSection(
                 status="unavailable" if self.registry == "outage" else "available" if organizations else "no_matches",
                 organizations=list(organizations.values()),
             ),
             regulatoryEvidence=self.approval,
             populationBurden=self.burden,
+            collectedEvidence=self.collectedPack,
         )
 
     @model_validator(mode="after")
@@ -229,6 +272,10 @@ class Brief(BaseModel):
             require(trial.id, "Study record evidence")
         if self.burden.evidence:
             require(self.burden.evidence.id, "CDC evidence")
+        if self.collectedPack:
+            for provider, result in self.collectedPack.sources.items():
+                for evidence_id in result.citationIds:
+                    require(evidence_id, COLLECTED_SOURCE_KINDS[provider])
         return self
 
 

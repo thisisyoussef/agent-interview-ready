@@ -1,19 +1,22 @@
 import json
 import sqlite3
 from datetime import date, datetime, timezone
+from unittest.mock import Mock
 from uuid import uuid4
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from briefing import workflow
+from briefing import registry, source_http, workflow
+from briefing import worker
 from briefing.api import app
 from briefing.conditions import PROFILES
 from briefing.contracts import ASTHMA_SCOPE, Brief, RegistryResult, SearchArgs, Trial
 from briefing.evidence import approval_evidence, guideline_pack
 from briefing.queue import RunQueue
 from briefing.registry import normalize
+from briefing.worker import execute_claim
 
 NOW = datetime.now(timezone.utc)
 
@@ -23,18 +26,22 @@ def test_catalog_resolves_aliases_and_requires_phenotype_selection(monkeypatch, 
     with TestClient(app) as client:
         resolution = client.get("/conditions", params={"q": "heart failure"}).json()
         assert resolution["status"] == "needs_confirmation"
-        assert {option["scope"]["conditionId"] for option in resolution["options"]} == {"hfpef", "hfref"}
+        assert {option["scope"]["conditionId"] for option in resolution["options"][:2]} == {"hfpef", "hfref"}
+        broad = resolution["options"][2]["scope"]
+        assert broad["conditionId"].startswith("lookup-")
+        assert broad["condition"] == "heart failure"
         assert client.post("/runs", json={"condition": "heart failure"}).status_code == 422
         assert client.post("/runs", json={"conditionId": "hfpef", "population": "children"}).status_code == 422
         assert client.post("/runs", json={"conditionId": "hfpef", "condition": "Asthma"}).status_code == 422
         assert client.get("/conditions", params={"q": "What should I take for my COPD?"}).json()["status"] == "unresolved"
-        assert client.get("/conditions", params={"q": "IPF"}).json()["options"][0]["coverage"] == "registry_only"
+        assert client.get("/conditions", params={"q": "IPF"}).json()["options"][0]["coverage"] == "live_sources"
         assert len(client.get("/conditions").json()["options"]) == len(PROFILES)
         diabetes = client.get("/conditions", params={"q": "diabetes"}).json()
         assert diabetes["status"] == "needs_confirmation"
-        assert {option["scope"]["conditionId"]: option["coverage"] for option in diabetes["options"]} == {
-            "type-2-diabetes": "pilot", "type-1-diabetes": "registry_only",
+        assert {option["scope"]["conditionId"]: option["coverage"] for option in diabetes["options"][:2]} == {
+            "type-2-diabetes": "pilot", "type-1-diabetes": "live_sources",
         }
+        assert diabetes["options"][2]["scope"]["condition"] == "diabetes"
         for name, condition_id in [
             ("COPD", "copd"), ("adult asthma", "asthma"), ("HFpEF", "hfpef"),
             ("T2DM", "type-2-diabetes"), ("CKD", "ckd"), ("A-fib", "atrial-fibrillation"),
@@ -79,13 +86,33 @@ def test_hosted_catalog_and_run_results_exclude_pilot_evidence(monkeypatch, tmp_
     with TestClient(app) as client:
         assert client.get("/conditions").status_code == 401
         catalog = client.get("/conditions", headers=headers).json()
-        assert [option["scope"]["conditionId"] for option in catalog["options"]] == ["asthma"]
+        assert len(catalog["options"]) == len(PROFILES)
+        assert [option["scope"]["conditionId"] for option in catalog["options"] if option["coverage"] == "pilot"] == ["asthma"]
         for condition in ("COPD", "HFpEF", "T2DM", "CKD"):
             resolution = client.get("/conditions", params={"q": condition}, headers=headers)
-            assert resolution.json() == {"status": "unresolved", "options": []}
-            assert client.post("/runs", json={"condition": condition}, headers=headers).status_code == 422
-        assert client.post("/runs", json={"conditionId": "copd"}, headers=headers).status_code == 422
+            assert resolution.json()["status"] == "matched"
+            option = resolution.json()["options"][0]
+            assert option["coverage"] == "live_sources"
+            assert option["scope"]["evidencePackVersion"] is None
+            queued = client.post("/runs", json={"condition": condition}, headers=headers)
+            assert queued.status_code == 202
+            assert queue.claim().scope.evidencePackVersion is None
+        assert client.post("/runs", json={"conditionId": "copd"}, headers=headers).status_code == 202
         assert client.get(f"/runs/{run.id}", headers=headers).json() == {"detail": "Briefing run not found."}
+
+    # An existing local index cannot leak a guideline into a hosted trial brief.
+    index = Mock()
+    monkeypatch.setattr(workflow, "select_search", lambda selected: (
+        SearchArgs(condition=selected.registry_query, population="adult-inclusive"), "skipped",
+    ))
+    monkeypatch.setattr(workflow, "search_clinical_trials", lambda *_: RegistryResult(
+        trials=[], retrievedAt=NOW, mode="live",
+    ))
+    monkeypatch.setattr(worker, "collect_public_evidence", lambda _: (None, []))
+    claim = queue.claim()
+    execute_claim(queue, claim, {"copd": index}, None)
+    assert queue.read(claim.id).brief.evidence == {}
+    index.retrieve.assert_not_called()
 
 
 def test_saved_results_and_reclaimed_checkpoints_are_scoped(monkeypatch, tmp_path):
@@ -185,7 +212,7 @@ def test_worker_composes_only_condition_specific_evidence(monkeypatch, condition
         assert publisher_fragment in brief.evidence[brief.care.citationId].publisher
         assert approval_fragment in brief.approval.text
     else:
-        assert brief.sections.standardOfCare.status == "unavailable"
+        assert brief.sections.standardOfCare.status == "insufficient_evidence"
         assert brief.sections.regulatoryEvidence is None
     if condition_id == "hfpef":
         assert brief.burden.status == "no_coverage"
@@ -216,3 +243,106 @@ def test_diabetes_registry_matching_keeps_subtypes_separate():
     assert profile.matches_study("Study in type 2 diabetes", ["Type 2 Diabetes Mellitus"])
     assert not profile.matches_study("Study in type 1 diabetes", ["Type 2 Diabetes Mellitus"])
     assert not profile.matches_study("Study in type 2 diabetes", ["Type 1 Diabetes Mellitus"])
+
+
+def test_open_search_requires_the_confirmed_name_and_matching_id(monkeypatch, tmp_path):
+    monkeypatch.setenv("BRIEFING_STATE_DIR", str(tmp_path))
+    with TestClient(app) as client:
+        condition = "Sickle cell disease"
+        resolution = client.get("/conditions", params={"q": f"  {condition}  "}).json()
+        assert resolution["status"] == "needs_confirmation"
+        option, = resolution["options"]
+        assert option["coverage"] == "live_sources"
+        assert option["scope"]["condition"] == condition
+        assert not option["countyBurden"]
+        condition_id = option["scope"]["conditionId"]
+        assert client.get("/conditions", params={"q": condition.upper()}).json()["options"][0]["scope"]["conditionId"] == condition_id
+        for payload in (
+            {"conditionId": condition_id},
+            {"condition": condition},
+            {"conditionId": condition_id, "condition": "Endometriosis"},
+            {"conditionId": condition_id, "condition": "I have sickle cell disease"},
+        ):
+            assert client.post("/runs", json=payload).status_code == 422
+        for text in ("I have sickle cell disease", "Sickle cell disease, MRN 12345", 'Sickle cell" OR cancer'):
+            assert client.get("/conditions", params={"q": text}).json() == {"status": "unresolved", "options": []}
+        payload = {"condition": condition, "conditionId": condition_id, "requestId": str(uuid4())}
+        first = client.post("/runs", json=payload)
+        assert first.status_code == 202
+        assert client.post("/runs", json=payload).json() == first.json()
+
+
+@pytest.mark.parametrize(("scenario", "status"), [
+    ("matches", "live"), ("empty", "no_matches"), ("outage", "outage"),
+])
+def test_hosted_open_search_from_api_to_worker(monkeypatch, tmp_path, scenario, status):
+    monkeypatch.setenv("BRIEFING_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("BRIEFING_API_TOKEN", "hosted-check")
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
+    monkeypatch.setattr(source_http, "sleep", lambda _: None)
+    headers = {"Authorization": "Bearer hosted-check"}
+    condition = "Sickle cell disease"
+
+    def study(nct_id, label, ages):
+        return {"protocolSection": {
+            "identificationModule": {"briefTitle": "A procedure for SCD", "nctId": nct_id},
+            "conditionsModule": {"conditions": [label]},
+            "designModule": {"designInfo": {"primaryPurpose": "TREATMENT"}, "phases": ["NA"]},
+            "eligibilityModule": {"stdAges": ages},
+            "armsInterventionsModule": {
+                "armGroups": [{"type": "EXPERIMENTAL", "label": "Procedure"}],
+                "interventions": [{"type": "PROCEDURE", "name": "Study Procedure", "armGroupLabels": ["Procedure"]}],
+            },
+            "sponsorCollaboratorsModule": {"leadSponsor": {"name": "Example institution"}},
+        }}
+
+    with TestClient(app) as client:
+        scope = client.get("/conditions", params={"q": condition}, headers=headers).json()["options"][0]["scope"]
+        queued = client.post("/runs", json={"conditionId": scope["conditionId"], "condition": condition}, headers=headers)
+        assert queued.status_code == 202
+        queue = RunQueue(tmp_path / "runs.sqlite")
+        claim = queue.claim()
+        calls = []
+
+        def handle(request):
+            if request.url.path.endswith("/version"):
+                return httpx.Response(200, json={"dataTimestamp": "2026-12-03"})
+            calls.append(request)
+            assert request.url.params["query.cond"] == f'"{condition}"'
+            assert "AREA[Phase]" not in request.url.params["filter.advanced"]
+            if scenario == "outage":
+                return httpx.Response(503)
+            rows = [
+                study("NCT90000005", "Sickle cell trait", ["ADULT"]),
+                study("NCT90000006", condition, ["CHILD"]),
+                study("NCT90000007", condition, ["OLDER_ADULT"]),
+            ] if scenario == "matches" else []
+            return httpx.Response(200, json={"studies": rows})
+
+        provider = httpx.Client(transport=httpx.MockTransport(handle))
+        with monkeypatch.context() as provider_patch:
+            provider_patch.setattr(registry.httpx, "Client", lambda **_: provider)
+            provider_patch.setattr(worker, "collect_public_evidence", lambda _: (None, []))
+            model = Mock(side_effect=AssertionError("Open lookup must use the confirmed condition directly"))
+            provider_patch.setattr(workflow.httpx, "post", model)
+            trace = Mock()
+            execute_claim(queue, claim, {}, trace)
+        model.assert_not_called()
+        assert len(calls) == (2 if scenario == "outage" else 1)
+        assert trace.create_run.called
+        trace_payload = f"{trace.create_run.call_args_list} {trace.update_run.call_args_list}"
+        assert condition not in trace_payload
+        assert scope["conditionId"] not in trace_payload
+        result = client.get(queued.headers["Location"], headers=headers).json()["brief"]
+        assert result["scope"] == scope
+        assert result["sections"]["emergingTreatments"]["status"] == status
+        assert result["sections"]["standardOfCare"]["status"] == "insufficient_evidence"
+        assert result["sections"]["regulatoryEvidence"] is None
+        if scenario == "matches":
+            trial, = result["trials"]
+            assert trial["id"] == "NCT90000007"
+            assert trial["phaseNotApplicable"]
+            assert result["evidence"][trial["id"]]["url"].endswith(trial["id"])
+            assert result["sections"]["organizationsInvolved"]["organizations"][0]["roles"][0]["studyId"] == trial["id"]
+        else:
+            assert result["evidence"] == {}

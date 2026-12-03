@@ -35,6 +35,7 @@ def failure_code(error: Exception) -> tuple[str, bool]:
 def call_source(operation: str, request: Callable[[], httpx.Response],
                 decode: Callable[[httpx.Response], T], *, timeout_seconds: int,
                 inputs: dict | None = None,
+                accepted_statuses: tuple[int, ...] = (),
                 summarize: Callable[[T], dict] | None = None) -> T:
     for attempt in range(1, MAX_ATTEMPTS + 1):
         with span(operation, run_type="tool", inputs={
@@ -44,7 +45,8 @@ def call_source(operation: str, request: Callable[[], httpx.Response],
             try:
                 response = request()
                 output["http_status"] = response.status_code
-                response.raise_for_status()
+                if response.status_code not in accepted_statuses:
+                    response.raise_for_status()
                 result = decode(response)
             except (httpx.HTTPError, httpx.InvalidURL, AttributeError, KeyError, TypeError, ValueError) as error:
                 code, retryable = failure_code(error)

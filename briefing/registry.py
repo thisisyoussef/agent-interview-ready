@@ -13,6 +13,13 @@ BASE = "https://clinicaltrials.gov/api/v2"
 PHASES: dict[str, Operation] = {"PHASE3": "phase3Search", "PHASE2": "phase2Search"}
 PAGE_SIZE = 25
 PER_PHASE = 3
+LOOKUP_SHORTLIST = 8
+
+
+def study_searches(profile: ConditionProfile) -> dict[str | None, Operation]:
+    if profile.is_lookup:
+        return {None: "conditionSearch"}
+    return {**PHASES, "NA": "unphasedSearch"} if profile.include_unphased else PHASES
 
 
 def normalize(record: dict, profile: ConditionProfile = PROFILES["asthma"]) -> Trial | None:
@@ -21,10 +28,12 @@ def normalize(record: dict, profile: ConditionProfile = PROFILES["asthma"]) -> T
     title = study["briefTitle"]
     design = protocol.get("designModule", {})
     eligibility = protocol.get("eligibilityModule", {})
+    ages = set(eligibility.get("stdAges", []))
+    eligible_ages = {"ADULT", "OLDER_ADULT"} if profile.is_lookup else {"ADULT"}
     conditions = protocol.get("conditionsModule", {}).get("conditions", [])
     if (
         design.get("designInfo", {}).get("primaryPurpose") != "TREATMENT"
-        or "ADULT" not in eligibility.get("stdAges", [])
+        or not ages.intersection(eligible_ages)
         or not profile.matches_study(title, conditions)
     ):
         return None
@@ -40,7 +49,7 @@ def normalize(record: dict, profile: ConditionProfile = PROFILES["asthma"]) -> T
         and experimental.intersection(item.get("armGroupLabels", []))
         and not re.search(r"\b(placebo|standard of care)\b", item["name"], re.I)
     ]
-    if len(set(interventions)) != 1:
+    if not interventions or (not profile.is_lookup and len(set(interventions)) != 1):
         return None
     name = interventions[0]
     intervention_tokens = set(re.findall(r"[a-z0-9-]+", name.lower()))
@@ -58,9 +67,11 @@ def normalize(record: dict, profile: ConditionProfile = PROFILES["asthma"]) -> T
         phase.removeprefix("PHASE") for phase in design.get("phases", [])
         if phase in {"PHASE1", "PHASE2", "PHASE3", "PHASE4"}
     ]
-    mixed_ages = "CHILD" in eligibility["stdAges"]
+    mixed_ages = "CHILD" in ages
     minimum_age = eligibility.get("minimumAge", "")
     age_summary = "Adults and participants under 18" if mixed_ages else "Adults"
+    if ages == {"OLDER_ADULT"}:
+        age_summary = "Adults 65+"
     return Trial(
         id=study["nctId"], name=name,
         population=age_summary + (f" · minimum age {minimum_age.lower()}" if minimum_age else "")
@@ -112,7 +123,7 @@ def decode_version(response: httpx.Response) -> str:
 def search_clinical_trials(arguments: SearchArgs, profile: ConditionProfile = PROFILES["asthma"]) -> RegistryResult:
     if arguments.condition != profile.registry_query:
         raise ValueError("Registry arguments differ from the confirmed condition scope")
-    phases = {**PHASES, "NA": "unphasedSearch"} if profile.include_unphased else PHASES
+    searches = study_searches(profile)
     retrieved = datetime.now(timezone.utc)
     rows: dict[str, Trial] = {}
     seen_interventions: set[str] = set()
@@ -121,18 +132,23 @@ def search_clinical_trials(arguments: SearchArgs, profile: ConditionProfile = PR
     outcomes: dict[Operation, OperationOutcome] = {}
     studies_timeout, version_timeout = 8, 3
     with httpx.Client(timeout=studies_timeout, follow_redirects=True) as client:
-        for phase, operation in phases.items():
-            shortlist_limit = 2 if phase == "NA" else PER_PHASE
+        for phase, operation in searches.items():
+            shortlist_limit = LOOKUP_SHORTLIST if phase is None else 2 if phase == "NA" else PER_PHASE
             params = {
                 "query.cond": arguments.condition,
-                "filter.advanced": f"AREA[StudyType]INTERVENTIONAL AND AREA[StdAge]ADULT AND AREA[Phase]{phase}",
+                "filter.advanced": "AREA[StudyType]INTERVENTIONAL",
                 "filter.overallStatus": "RECRUITING,ACTIVE_NOT_RECRUITING",
-                "sort": "LastUpdatePostDate:desc",
                 "pageSize": PAGE_SIZE,
             }
+            if phase is None:
+                params["filter.advanced"] += " AND (AREA[StdAge]ADULT OR AREA[StdAge]OLDER_ADULT)"
+                params["filter.overallStatus"] += ",NOT_YET_RECRUITING"
+            else:
+                params["filter.advanced"] += f" AND AREA[StdAge]ADULT AND AREA[Phase]{phase}"
+                params["sort"] = "LastUpdatePostDate:desc"
             try:
                 selected, selected_names, has_eligible, page_count = call_source(
-                    f"clinicaltrials.studies.{phase.lower()}",
+                    f"clinicaltrials.studies.{phase.lower() if phase else 'condition'}",
                     lambda: client.get(f"{BASE}/studies", params=params),
                     lambda response: select_studies(response, rows, seen_interventions, profile, shortlist_limit),
                     timeout_seconds=studies_timeout,
@@ -165,7 +181,7 @@ def search_clinical_trials(arguments: SearchArgs, profile: ConditionProfile = PR
         else:
             outcomes["registryVersion"] = "available"
 
-    search_failed = any(outcomes[operation] == "failed" for operation in phases.values())
+    search_failed = any(outcomes[operation] == "failed" for operation in searches.values())
     return RegistryResult(
         trials=list(rows.values()), retrievedAt=retrieved, registryProcessedAt=registry_timestamp,
         mode=("partial" if rows else "unavailable") if search_failed else "live",

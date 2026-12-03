@@ -8,7 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from briefing.conditions import PROFILES, hosted_scope, resolve_condition
+from briefing.conditions import LOOKUP_PREFIX, PROFILES, available_profile, hosted, resolve_condition, scope_visible
 from briefing.contracts import ConditionOption, ConditionResolution, RunRequest, RunView
 from briefing.queue import RunLimitReached, RunQueue, state_dir
 
@@ -41,18 +41,15 @@ def health() -> dict[str, str]:
 @briefing_api.get("/conditions", response_model=ConditionResolution)
 def find_conditions(q: str = Query(default="", max_length=180)) -> ConditionResolution:
     matched, profiles = resolve_condition(q)
-    allowed = hosted_scope()
-    if allowed is not None:
-        profiles = [profile for profile in profiles if profile.scope == allowed]
     return ConditionResolution(
         status="matched" if matched and profiles else "needs_confirmation" if profiles else "unresolved",
         options=[
             ConditionOption(
                 scope=profile.scope,
-                coverage="pilot" if profile.scope.evidencePackVersion else "registry_only",
+                coverage="pilot" if profile.scope.evidencePackVersion else "live_sources",
                 countyBurden=profile.burden_measure is not None,
             )
-            for profile in profiles
+            for profile in map(available_profile, profiles)
         ],
     )
 
@@ -60,24 +57,26 @@ def find_conditions(q: str = Query(default="", max_length=180)) -> ConditionReso
 @briefing_api.post("/runs", response_model=RunView, status_code=status.HTTP_202_ACCEPTED)
 def start_run(request: RunRequest, response: Response) -> RunView:
     if request.conditionId:
-        profile = PROFILES.get(request.conditionId)
-        if request.condition is not None:
+        if request.conditionId.startswith(LOOKUP_PREFIX):
+            _, options = resolve_condition(request.condition or "")
+            profile = next((option for option in options if option.scope.conditionId == request.conditionId), None)
+        elif request.condition is not None:
             raise HTTPException(status_code=422, detail="Submit a condition ID or a condition name.")
+        else:
+            profile = PROFILES.get(request.conditionId)
     elif request.condition:
         matched, options = resolve_condition(request.condition)
         profile = options[0] if matched else None
     else:
         profile = None
     if profile is None:
-        raise HTTPException(status_code=422, detail="Confirm a supported condition before generating a brief.")
-    allowed = hosted_scope()
-    if allowed is not None and profile.scope != allowed:
-        raise HTTPException(status_code=422, detail="The public demo supports adult asthma.")
+        raise HTTPException(status_code=422, detail="Confirm a condition before generating a brief.")
+    profile = available_profile(profile)
     try:
         run = queue_at(state_dir()).enqueue(
             request.countyFips, profile.scope,
             request_id=str(request.requestId) if request.requestId else None,
-            hourly_limit=20 if allowed is not None else None,
+            hourly_limit=20 if hosted() else None,
         )
     except RunLimitReached:
         raise HTTPException(status_code=429, detail="The live briefing is at capacity. Try again later.") from None
@@ -89,7 +88,7 @@ def start_run(request: RunRequest, response: Response) -> RunView:
 
 @briefing_api.get("/runs/{run_id}", response_model=RunView)
 def read_run(run_id: UUID, response: Response) -> RunView:
-    run = queue_at(state_dir()).read(str(run_id), allowed_scope=hosted_scope())
+    run = queue_at(state_dir()).read(str(run_id), scope_visible=scope_visible)
     if run is None:
         raise HTTPException(status_code=404, detail="Briefing run not found.")
     response.headers["Cache-Control"] = "no-store"

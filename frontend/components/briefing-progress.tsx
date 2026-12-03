@@ -11,7 +11,7 @@ const activityMessages: Record<RunActivity, string> = {
   queued: "Briefing queued…",
   working: "Working on your briefing…",
   demo: "Loading the demo briefing…",
-  guidelines: "Reviewing guideline evidence…",
+  guidelines: "Collecting care and regulatory sources…",
   prepare_trial_search: "Preparing the clinical trial search…",
   trial_search: "Searching ClinicalTrials.gov…",
   community_burden: "Checking CDC data for your county…",
@@ -28,7 +28,7 @@ const problems: Record<RunProblem, { title: string; detail: string }> = {
 const overdueMessage = "Taking longer than estimated";
 
 const milestones = [
-  { id: "guidelines", label: "Guideline evidence", icon: BookOpen },
+  { id: "guidelines", label: "Care and regulatory sources", icon: BookOpen },
   { id: "prepare_trial_search", label: "Trial search setup", icon: ListFilter },
   { id: "trial_search", label: "Clinical trial records", icon: FlaskConical },
   { id: "community_burden", label: "County-level data", icon: MapPin },

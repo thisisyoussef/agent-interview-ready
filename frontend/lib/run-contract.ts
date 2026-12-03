@@ -1,10 +1,10 @@
 import { z } from "zod";
-import { asthmaScope, researchOperations, runStages, type Run } from "./briefing";
+import { asthmaScope, collectedEvidenceKinds, researchOperations, runStages, type PackProvider, type Run } from "./briefing";
 
 export const runId = z.uuid();
 export const scopeContract = z.object({
   conditionId: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
-  condition: z.string(),
+  condition: z.string().min(1).max(180),
   population: z.literal("Adults 18+"),
   careJurisdiction: z.literal("US"),
   approvalJurisdiction: z.literal("US"),
@@ -16,14 +16,14 @@ export const resolutionContract = z.object({
   status: z.enum(["matched", "needs_confirmation", "unresolved"]),
   options: z.array(z.object({
     scope: scopeContract,
-    coverage: z.enum(["pilot", "registry_only"]),
+    coverage: z.enum(["pilot", "live_sources", "registry_only"]),
     countyBurden: z.boolean(),
   })),
 });
 const timestamp = z.iso.datetime({ offset: true });
 const source = z.object({
   id: z.string(),
-  kind: z.enum(["Guideline evidence", "Study record evidence", "FDA evidence", "CDC evidence"]),
+  kind: z.enum(["Guideline evidence", "Study record evidence", "FDA evidence", "CDC evidence", ...Object.values(collectedEvidenceKinds)]),
   title: z.string(),
   publisher: z.string(),
   location: z.string(),
@@ -65,6 +65,14 @@ const sectionContract = z.object({
     })),
   }),
   regulatoryEvidence: claim.nullable(),
+  collectedEvidence: z.object({
+    policyVersion: z.literal("public-sources-1"),
+    collectedAt: timestamp,
+    sources: z.record(z.enum(["healthTopics", "practiceLiterature", "drugLabels"]), z.object({
+      status: z.enum(["available", "empty", "failed"]),
+      citationIds: z.array(z.string()),
+    })),
+  }).nullish(),
   populationBurden: z.discriminatedUnion("status", [
     z.object({
       status: z.literal("available"),
@@ -113,7 +121,7 @@ export function parseRun(payload: unknown): Run {
     brief: null,
   };
 
-  const { standardOfCare, emergingTreatments, organizationsInvolved, regulatoryEvidence, populationBurden } = brief.sections;
+  const { standardOfCare, emergingTreatments, organizationsInvolved, regulatoryEvidence, populationBurden, collectedEvidence } = brief.sections;
   const { evidence } = brief;
   function expectSource(sourceId: string, kind: z.infer<typeof source>["kind"]) {
     const item = evidence[sourceId];
@@ -123,6 +131,13 @@ export function parseRun(payload: unknown): Run {
   for (const study of emergingTreatments.studies) expectSource(study.id, "Study record evidence");
   if (regulatoryEvidence) expectSource(regulatoryEvidence.citationId, "FDA evidence");
   if (populationBurden.status === "available") expectSource(populationBurden.evidence.id, "CDC evidence");
+  if (collectedEvidence) {
+    for (const provider of Object.keys(collectedEvidence.sources) as PackProvider[]) {
+      const result = collectedEvidence.sources[provider];
+      if ((result.status === "available") !== (result.citationIds.length > 0)) throw new Error("Collected source coverage does not match citations");
+      for (const id of result.citationIds) expectSource(id, collectedEvidenceKinds[provider]);
+    }
+  }
 
   return {
     id,
@@ -138,6 +153,7 @@ export function parseRun(payload: unknown): Run {
       careNote: standardOfCare.note,
       careStatus: standardOfCare.status,
       approval: regulatoryEvidence,
+      collectedPack: collectedEvidence,
       registry: emergingTreatments.status,
       trialScope: emergingTreatments.scope,
       trials: emergingTreatments.studies,
