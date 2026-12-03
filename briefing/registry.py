@@ -7,6 +7,7 @@ import httpx
 
 from briefing.contracts import Evidence, EvidenceField, RegistryResult, SearchArgs, Trial
 from briefing.evidence import FDA_INTERVENTIONS
+from briefing.source_http import call_source
 
 BASE = "https://clinicaltrials.gov/api/v2"
 PHASES = ("PHASE2", "PHASE3")
@@ -78,22 +79,24 @@ def search_clinical_trials(arguments: SearchArgs) -> RegistryResult:
     seen_interventions: set[str] = set()
     registry_timestamp = None
     candidates = 0
-    with httpx.Client(timeout=8, follow_redirects=True) as client:
+    with httpx.Client(timeout=8) as client:
         for phase in reversed(PHASES):
-            response = client.get(f"{BASE}/studies", params={
+            params = {
                 "query.cond": arguments.condition,
                 "filter.advanced": f"AREA[StudyType]INTERVENTIONAL AND AREA[StdAge]ADULT AND AREA[Phase]{phase}",
                 "filter.overallStatus": "RECRUITING,ACTIVE_NOT_RECRUITING",
                 "sort": "LastUpdatePostDate:desc",
                 "pageSize": PAGE_SIZE,
-            })
-            response.raise_for_status()
-            studies = response.json()["studies"]
-            candidates += len(studies)
+            }
+            studies, page_count = call_source(
+                f"clinicaltrials.studies.{phase.lower()}",
+                lambda: client.get(f"{BASE}/studies", params=params),
+                decode_studies,
+            )
+            candidates += page_count
             selected = 0
-            for study in studies:
-                trial = normalize(study)
-                if trial is None or trial.id in rows or trial.name.casefold() in seen_interventions:
+            for trial in studies:
+                if trial.id in rows or trial.name.casefold() in seen_interventions:
                     continue
                 rows[trial.id] = trial
                 seen_interventions.add(trial.name.casefold())
@@ -101,15 +104,32 @@ def search_clinical_trials(arguments: SearchArgs) -> RegistryResult:
                 if selected == PER_PHASE:
                     break
         try:
-            response = client.get(f"{BASE}/version", timeout=3)
-            response.raise_for_status()
-            registry_timestamp = response.json().get("dataTimestamp")
-        except (httpx.HTTPError, ValueError):
+            registry_timestamp = call_source(
+                "clinicaltrials.version",
+                lambda: client.get(f"{BASE}/version", timeout=3),
+                decode_version,
+            )
+        except (httpx.HTTPError, KeyError, TypeError, ValueError):
             pass
     return RegistryResult(
         trials=list(rows.values()), retrievedAt=retrieved,
         registryProcessedAt=registry_timestamp, mode="live", candidates=candidates,
     )
+
+
+def decode_studies(response: httpx.Response) -> tuple[list[Trial], int]:
+    payload = response.json()
+    records = payload["studies"]
+    if not isinstance(records, list):
+        raise ValueError("Invalid studies collection")
+    return [trial for record in records if (trial := normalize(record)) is not None], len(records)
+
+
+def decode_version(response: httpx.Response) -> str:
+    timestamp = response.json()["dataTimestamp"]
+    if not isinstance(timestamp, str) or not timestamp:
+        raise ValueError("Missing registry timestamp")
+    return timestamp
 
 
 def study_evidence(trial: Trial, registry: RegistryResult) -> Evidence:
