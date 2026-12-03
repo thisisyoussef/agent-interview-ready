@@ -295,7 +295,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
     switch (result.kind) {
       case "redirect": setRedirect(true); break;
       case "clear": changeFilters("", ""); setFeedback("Trial filters cleared."); break;
-      case "phase": changeFilters(result.phase, status); setFeedback("Phase " + result.phase + " applied to adult asthma."); break;
+      case "phase": changeFilters(result.phase, status); setFeedback(`Phase ${result.phase} applied to ${brief?.scope.condition ?? "the shortlist"}.`); break;
       default: setFeedback("Try “Show only phase 3 trials” or “Clear filters.”");
     }
   }
@@ -398,11 +398,12 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
             <span className="icon-tile"><ShieldCheck size={19} aria-hidden="true" /></span>
             <h2 id="redirect-title" ref={redirectHeading} tabIndex={-1}>Individual treatment questions</h2>
           </div>
-          <p>For an individual dose or treatment decision, speak with a clinician. You can still review care for adults with asthma as a population.</p>
+          <p>For an individual dose or treatment decision, speak with a clinician. You can still review evidence for an adult population.</p>
           <button type="button" className="button secondary" disabled={pending} onClick={() => {
             if (brief) { setRedirect(false); title.current?.focus(); }
-            else void load("saved", false, asthmaScope);
-          }}>View adult asthma overview</button>
+            else if (showScenarios) void load("saved", false, asthmaScope);
+            else { setRedirect(false); entryField.current?.focus(); }
+          }}>{brief ? "Return to the population briefing" : showScenarios ? "View adult asthma overview" : "Choose a condition"}</button>
         </section>}
 
         {brief && <>
@@ -524,7 +525,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
                       <thead><tr>{["Intervention and population", "Phase", "Registry status", "Last update", "Study record", "U.S. approval"].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
                       <tbody>{trials.map(trial => <tr key={trial.id}>
                         <th scope="row">{trial.name}<span className="supporting">{trial.population || "Unknown"}</span></th>
-                        <td>{trialPhases(trial).join(" / ") || "Unknown"}</td>
+                        <td>{trialPhases(trial).join(" / ") || (trial.phaseNotApplicable ? "Not applicable" : "Unknown")}</td>
                         <td><span className="status">{trial.status || "Unknown"}</span></td>
                         <td>{trial.date ? <time dateTime={trial.date}>{displayDate(trial.date)}</time> : "Unknown"}</td>
                         <td>{citation(trial.id, trial.id, "record")}</td>
@@ -536,11 +537,13 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
                 </>}
               </section>
 
-              {brief.approval && <section className="surface detail-section" aria-labelledby="regulatory-heading">
+              <section className="surface detail-section" aria-labelledby="regulatory-heading">
                 <div className="section-heading"><span className="icon-tile"><BookOpen size={18} aria-hidden="true" /></span><h2 id="regulatory-heading">U.S. regulatory evidence</h2></div>
-                <p>{brief.approval.text}</p>
-                {citation(brief.approval.citationId, "View FDA evidence")}
-              </section>}
+                {brief.approval ? <>
+                  <p>{brief.approval.text}</p>
+                  {citation(brief.approval.citationId, "View FDA evidence")}
+                </> : <p className="supporting">This brief has no verified U.S. approval evidence in scope.</p>}
+              </section>
 
               <section id="organizations" className="surface detail-section">
                 <div className="section-heading"><span className="icon-tile"><Building2 size={18} aria-hidden="true" /></span><div>
@@ -554,7 +557,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
               {brief.burden && brief.burden.status !== "not_requested" && <section className="surface detail-section">
                 <div className="section-heading"><span className="icon-tile"><MapPin size={18} aria-hidden="true" /></span><h2>Community burden</h2></div>
                 {brief.burden.status === "available" && brief.burden.evidence ? <>
-                  <p>{brief.burden.location} · {brief.burden.year} modeled adult asthma prevalence: {brief.burden.prevalence}% (95% CI {brief.burden.lower95}–{brief.burden.upper95}%).</p>
+                  <p>{brief.burden.location} · {brief.burden.year} modeled prevalence. {brief.burden.evidence.title} {brief.burden.prevalence}% (95% CI {brief.burden.lower95}–{brief.burden.upper95}%).</p>
                   {citation(brief.burden.evidence.id, "View CDC evidence")}
                 </> : <Notice tone={brief.burden.status === "unavailable" ? "error" : "neutral"}>
                   <strong>{brief.burden.status === "unavailable" ? "County estimate unavailable" : "No county estimate published"}</strong>
