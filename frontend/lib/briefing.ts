@@ -58,7 +58,14 @@ export type Brief = {
   };
 };
 export type Scenario = "saved" | "empty" | "outage" | "fallback" | "error";
-export type Run = { id: string; status: "queued" | "running" | "completed" | "failed"; brief: Brief | null };
+export const runStages = ["guidelines", "prepare_trial_search", "trial_search", "community_burden", "validate_brief"] as const;
+export type RunStage = typeof runStages[number];
+export type Run = {
+  id: string;
+  status: "queued" | "running" | "completed" | "failed";
+  stage: RunStage | null;
+  brief: Brief | null;
+};
 
 export function trialPhases(trial: Trial) {
   return trial.phases ?? (trial.phase ? [trial.phase] : []);

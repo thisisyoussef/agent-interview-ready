@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition, type FormEvent, type MouseEvent, type ReactNode } from "react";
-import { ArrowRight, BookOpen, Building2, CircleAlert, FileText, FlaskConical, Layers3, Search, X } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
+import { ArrowRight, BookOpen, Building2, CalendarDays, ChevronDown, ChevronRight, CircleAlert, FileText, FlaskConical, Globe2, Layers3, MapPin, MessageSquare, Plus, Search, ShieldCheck, Users, X } from "lucide-react";
 import { generateAdultAsthmaBrief, readBriefing, startBriefing } from "../app/actions";
 import { displayDate, isPersonalRequest, organizationsFor, readFollowUp, trialPhases, type Brief, type Scenario } from "../lib/briefing";
+import { BriefingMark, BriefingProgress, RunAnnouncement, RunFeedback, type RunActivity, type RunProblem } from "./briefing-progress";
 import { EvidencePanel } from "./evidence-panel";
 
-type EntryNotice = "unsupported" | "empty" | "error" | null;
+type EntryNotice = "unsupported" | "empty" | null;
+
 const scenarios: { value: Scenario; label: string }[] = [
   { value: "saved", label: "Saved records" },
   { value: "empty", label: "Successful search with zero results" },
@@ -27,15 +29,21 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
   const [feedback, setFeedback] = useState("");
   const [scenario, setScenario] = useState<Scenario>("saved");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
-  const [runStage, setRunStage] = useState("");
-  const [resumeRun, setResumeRun] = useState<string | null>(null);
+  const [activity, setActivity] = useState<RunActivity | null>(null);
+  const [slow, setSlow] = useState(false);
+  const [runProblem, setRunProblem] = useState<RunProblem | null>(null);
+  const request = useRef<{ id: string; accepted: boolean } | null>(null);
+  const loading = useRef(false);
   const origin = useRef<HTMLButtonElement>(null);
   const entryField = useRef<HTMLInputElement>(null);
+  const entrySubmit = useRef<HTMLButtonElement>(null);
+  const progressHeading = useRef<HTMLHeadingElement>(null);
   const phaseSelect = useRef<HTMLSelectElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const redirectHeading = useRef<HTMLHeadingElement>(null);
   const focusAfterRequest = useRef(false);
+  const pending = activity !== null;
+  const needsStatusCheck = runProblem === "status" || runProblem === "waiting";
 
   useEffect(() => {
     if (brief && focusAfterRequest.current) {
@@ -47,6 +55,11 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
   useEffect(() => {
     if (redirect) redirectHeading.current?.focus();
   }, [redirect]);
+
+  useEffect(() => {
+    if (pending) progressHeading.current?.focus();
+    else if (runProblem) entrySubmit.current?.focus();
+  }, [pending, runProblem]);
 
   const trials = brief?.trials.filter(trial => (!phase || trialPhases(trial).includes(phase)) && (!status || trial.status === status)) ?? [];
   const visibleStudyIds = new Set(trials.map(trial => trial.id));
@@ -67,6 +80,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
   }
 
   function startOver() {
+    if (loading.current) return;
     setBrief(null);
     setCondition("");
     setCountyFips("");
@@ -75,53 +89,73 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
     setRedirect(false);
     setNotice(null);
     setScenario("saved");
-    setResumeRun(null);
+    clearRun();
     resetFilters();
     requestAnimationFrame(() => entryField.current?.focus());
   }
 
-  function load(next: Scenario, refineExisting = false, existingId?: string) {
+  function clearRun() {
+    request.current = null;
+    setRunProblem(null);
+  }
+
+  async function load(next: Scenario, refineExisting = false) {
+    if (loading.current) return;
+    loading.current = true;
     setNotice(null);
     setRedirect(false);
-    startTransition(async () => {
-      try {
-        let result: Brief | null;
-        if (showScenarios) {
-          result = await generateAdultAsthmaBrief(next);
-        } else {
-          setRunStage("Queueing briefing…");
-          let run = existingId ? await readBriefing(existingId) : await startBriefing(countyFips);
-          setResumeRun(run.id);
-          const deadline = Date.now() + 120_000;
-          while (run.status === "queued" || run.status === "running") {
-            setRunStage(run.status === "queued" ? "Briefing queued…" : "Gathering guidelines and live trial records…");
-            if (Date.now() >= deadline) throw new Error("Briefing still pending");
-            await new Promise(resolve => setTimeout(resolve, 750));
-            run = await readBriefing(run.id);
+    setRunProblem(null);
+    setActivity(showScenarios ? "demo" : request.current?.accepted ? "checking" : "starting");
+    const slowTimer = window.setTimeout(() => setSlow(true), 12_000);
+    try {
+      let result: Brief | null;
+      if (showScenarios) {
+        result = await generateAdultAsthmaBrief(next);
+      } else {
+        const submission = request.current ??= { id: crypto.randomUUID(), accepted: false };
+        let run = submission.accepted ? await readBriefing(submission.id) : await startBriefing(submission.id, countyFips);
+        submission.id = run.id;
+        submission.accepted = true;
+        const deadline = Date.now() + 120_000;
+        while (run.status === "queued" || run.status === "running") {
+          if (Date.now() >= deadline) {
+            setRunProblem("waiting");
+            return;
           }
-          setResumeRun(null);
-          result = run.brief;
+          setActivity(run.status === "queued" ? "queued" : run.stage ?? "working");
+          await new Promise(resolve => setTimeout(resolve, 750));
+          run = await readBriefing(submission.id);
         }
-        if (!result) {
-          setNotice("error");
-          return;
-        }
-        setCondition("");
-        focusAfterRequest.current = !refineExisting;
-        if (refineExisting && selected && !result.evidence[selected.id]) setSelectedId(null);
-        setBrief(result);
-        if (refineExisting && status && !result.trials.some(trial => trial.status === status)) setStatus("");
-        if (refineExisting) requestAnimationFrame(() => phaseSelect.current?.focus());
-      } catch {
-        setNotice("error");
-      } finally {
-        setRunStage("");
+        request.current = null;
+        result = run.brief;
       }
-    });
+      if (!result) {
+        setRunProblem("failed");
+        return;
+      }
+      setCondition("");
+      focusAfterRequest.current = !refineExisting;
+      if (refineExisting && selected && !result.evidence[selected.id]) setSelectedId(null);
+      setBrief(result);
+      if (refineExisting && status && !result.trials.some(trial => trial.status === status)) setStatus("");
+      if (refineExisting) requestAnimationFrame(() => phaseSelect.current?.focus());
+    } catch {
+      setRunProblem(showScenarios ? "failed" : request.current?.accepted ? "status" : "submit");
+    } finally {
+      window.clearTimeout(slowTimer);
+      setSlow(false);
+      setActivity(null);
+      loading.current = false;
+    }
   }
 
   function submitCondition(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (loading.current) return;
+    if (runProblem) {
+      load(scenario);
+      return;
+    }
     const value = condition.trim();
     if (isPersonalRequest(value)) {
       setCondition("");
@@ -140,7 +174,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
     setCondition("Asthma");
     setCountyFips(fips);
     setNotice(null);
-    setResumeRun(null);
+    clearRun();
     setRedirect(false);
   }
 
@@ -195,51 +229,62 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
       </div></header>
       <main className="container main">
         {!brief && <section className="entry surface">
-          <div className="entry-intro">
-            <span className="feature-icon"><FileText size={24} aria-hidden="true" /></span>
-            <h1>Build a condition briefing</h1>
-            <p>Review current care, studies in development, and the organizations involved before your service-line discussion.</p>
+          <RunAnnouncement activity={activity} slow={slow} problem={runProblem} />
+          {activity && <BriefingProgress activity={activity} slow={slow} countyFips={countyFips} headingRef={progressHeading} />}
+          <div className="intake-layout entry-editor" hidden={pending}>
+            <div className="intake-intro">
+              <BriefingMark />
+              <h1>Build a condition briefing</h1>
+              <p className="entry-description">Review current care, studies in development, and the organizations involved before your service-line discussion.</p>
+              <div className="progress-scope"><strong>Available coverage</strong><span>Adult asthma · U.S. care and approvals</span></div>
+            </div>
+            <div className="entry-detail">
+              <h2>Briefing details</h2>
+              <form className="entry-form" onSubmit={submitCondition}>
+                <label htmlFor="condition">Condition</label>
+                <div className="entry-input">
+                  <Search size={19} aria-hidden="true" />
+                  <input id="condition" ref={entryField} value={condition} maxLength={180} placeholder="e.g. Asthma" disabled={pending}
+                    onChange={event => { setCondition(event.target.value); setNotice(null); clearRun(); }} />
+                </div>
+                {!showScenarios && <>
+                  <label htmlFor="county-fips">County FIPS code (optional)</label>
+                  <div className="entry-input">
+                    <MapPin size={18} aria-hidden="true" />
+                    <input id="county-fips" inputMode="numeric" pattern="[0-9]{5}" maxLength={5} placeholder="e.g. 26163" disabled={pending}
+                      value={countyFips} onChange={event => { setCountyFips(event.target.value); setNotice(null); clearRun(); }} />
+                  </div>
+                </>}
+                <div className="input-presets" role="group" aria-label="Demo input presets">
+                  <span className="supporting">Quick fill</span>
+                  <button className="chip" type="button" disabled={pending} onClick={() => fillDemoInput()}>Asthma only</button>
+                  {!showScenarios && <button className="chip" type="button" disabled={pending} onClick={() => fillDemoInput("26163")}>
+                    Asthma + Wayne County
+                  </button>}
+                </div>
+                <RunFeedback activity={null} slow={false} problem={runProblem} />
+                <button ref={entrySubmit} className="button primary" type="submit" disabled={pending}>
+                  {needsStatusCheck ? "Check briefing status" : runProblem ? "Try again" : "Generate brief"}
+                  <ArrowRight size={17} aria-hidden="true" />
+                </button>
+              </form>
+              {notice === "empty" && <Notice>Enter a condition to start a briefing.</Notice>}
+              {notice === "unsupported" && <Notice>Guideline coverage is available for adult asthma.
+                <button type="button" className="button secondary" onClick={() => load(scenario)}>Use adult asthma</button>
+              </Notice>}
+              {showScenarios && <div className="demo-controls"><label htmlFor="demo">Simulated scenario</label>
+                <select id="demo" value={scenario} disabled={pending} onChange={event => { setScenario(event.target.value as Scenario); clearRun(); }}>
+                  {scenarios.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                </select></div>}
+            </div>
           </div>
-          <form className="entry-form" onSubmit={submitCondition}>
-            <label htmlFor="condition">Condition</label>
-            <div className="entry-input">
-              <Search size={19} aria-hidden="true" />
-              <input id="condition" ref={entryField} value={condition} maxLength={180} placeholder="e.g. Asthma" disabled={pending}
-                onChange={event => { setCondition(event.target.value); setNotice(null); setResumeRun(null); }} />
-            </div>
-            {!showScenarios && <>
-              <label htmlFor="county-fips">County FIPS code (optional)</label>
-              <div className="entry-input">
-                <input id="county-fips" inputMode="numeric" pattern="[0-9]{5}" maxLength={5} placeholder="e.g. 26163" disabled={pending}
-                  value={countyFips} onChange={event => { setCountyFips(event.target.value); setNotice(null); setResumeRun(null); }} />
-              </div>
-            </>}
-            <div className="input-presets" role="group" aria-label="Demo input presets">
-              <span className="supporting">Quick fill</span>
-              <button className="chip" type="button" disabled={pending} onClick={() => fillDemoInput()}>Asthma only</button>
-              {!showScenarios && <button className="chip" type="button" disabled={pending} onClick={() => fillDemoInput("26163")}>
-                Asthma + Wayne County
-              </button>}
-            </div>
-            <button className="button primary" type="submit" disabled={pending}>Generate brief <ArrowRight size={17} aria-hidden="true" /></button>
-            <p className="supporting">Coverage available for adult asthma and U.S. care.</p>
-          </form>
-          {pending && <p role="status">{runStage || "Gathering guidelines and trial records…"}</p>}
-          {notice === "empty" && <Notice>Enter a condition to start a briefing.</Notice>}
-          {notice === "unsupported" && <Notice>Guideline coverage is available for adult asthma.
-            <button type="button" className="button secondary" onClick={() => load(scenario)}>Use adult asthma</button>
-          </Notice>}
-          {notice === "error" && <Notice tone="error">The brief couldn’t load.
-            <button type="button" className="button secondary" disabled={pending} onClick={() => load(scenario, false, resumeRun ?? undefined)}>{resumeRun ? "Check briefing status" : "Try again"}</button>
-          </Notice>}
-          {showScenarios && <div className="demo-controls"><label htmlFor="demo">Simulated scenario</label>
-            <select id="demo" value={scenario} onChange={event => setScenario(event.target.value as Scenario)}>
-              {scenarios.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-            </select></div>}
         </section>}
 
         {redirect && <section className="redirect surface" aria-labelledby="redirect-title">
-          <h2 id="redirect-title" ref={redirectHeading} tabIndex={-1}>Individual treatment questions</h2>
+          <div className="section-heading">
+            <span className="icon-tile"><ShieldCheck size={19} aria-hidden="true" /></span>
+            <h2 id="redirect-title" ref={redirectHeading} tabIndex={-1}>Individual treatment questions</h2>
+          </div>
           <p>For an individual dose or treatment decision, speak with a clinician. You can still review care for adults with asthma as a population.</p>
           <button type="button" className="button secondary" disabled={pending} onClick={() => {
             if (brief) { setRedirect(false); title.current?.focus(); }
@@ -248,18 +293,23 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
         </section>}
 
         {brief && <>
-          <header className="brief-heading">
+          <header className="surface brief-heading">
             <div className="heading-row">
-              <div><p className="eyebrow">Condition briefing</p><h1 ref={title} tabIndex={-1}>Adult asthma</h1></div>
-              <button className="button secondary" type="button" onClick={startOver} disabled={pending}>Start new briefing</button>
+              <div className="brief-title">
+                <BriefingMark />
+                <div><p className="eyebrow">Condition briefing</p><h1 ref={title} tabIndex={-1}>Adult asthma</h1></div>
+              </div>
+              <button className="button secondary" type="button" onClick={startOver} disabled={pending}><Plus size={17} aria-hidden="true" /> Start new briefing</button>
             </div>
             <dl className="scope">
-              <div><dt>Population</dt><dd>Adults 18+</dd></div>
-              <div><dt>Care and approvals</dt><dd>United States</dd></div>
-              <div><dt>Briefing date</dt><dd><time dateTime={brief.generatedAt}>{displayDate(brief.generatedAt)}</time></dd></div>
+              <div><dt><Users size={18} aria-hidden="true" />Population</dt><dd>Adults 18+</dd></div>
+              <div><dt><Globe2 size={18} aria-hidden="true" />Care and approvals</dt><dd>United States</dd></div>
+              <div><dt><CalendarDays size={18} aria-hidden="true" />Briefing date</dt><dd><time dateTime={brief.generatedAt}>{displayDate(brief.generatedAt)}</time></dd></div>
             </dl>
             <nav className="section-nav" aria-label="Briefing sections">
-              <a href="#care">Current care</a><a href="#pipeline">Treatments in development</a><a href="#organizations">Organizations involved</a>
+              <a href="#care">Current care <ChevronRight size={15} aria-hidden="true" /></a>
+              <a href="#pipeline">Treatments in development <ChevronRight size={15} aria-hidden="true" /></a>
+              <a href="#organizations">Organizations involved <ChevronRight size={15} aria-hidden="true" /></a>
             </nav>
           </header>
 
@@ -267,32 +317,34 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
             <div className="brief-content">
               <section className="surface glance" aria-labelledby="glance-title">
                 <div className="section-heading"><span className="icon-tile"><FileText size={18} aria-hidden="true" /></span><h2 id="glance-title">At a glance</h2></div>
-                <div id="care" className="takeaway"><h3>Current care</h3><div>
-                  {brief.care ? <>
-                    <p>{brief.care.text}</p>
-                    {citation(brief.care.citationId, "View guideline evidence")}
-                  </> : <Notice>{brief.careNote ?? "Guideline evidence is unavailable for this run."}</Notice>}
-                  {brief.care && <p className="supporting gap-note">{brief.careNote ?? "The guideline covers selected topics."} Local treatment patterns are outside scope.</p>}
-                  {brief.additionalCare && brief.additionalCare.length > 0 && <details className="care-details">
-                    <summary>More guideline findings</summary>
-                    {brief.additionalCare.map(claim => <div key={claim.citationId}>
-                      <p>{claim.text}</p>{citation(claim.citationId, "View guideline evidence")}
-                    </div>)}
-                  </details>}
-                </div></div>
-                <div className="takeaway"><h3>Treatments in development</h3><div>
-                  {watch ? <><p><strong>What to watch</strong> · {watch.name} is listed in a Phase {trialPhases(watch).join(" / ")} study with no results posted.</p>
-                    {citation(watch.id, watch.id, "record")}</> :
-                    <p>{available ? "See the trial section for the current shortlist and filters." : "Trial evidence is unavailable in this run."}</p>}
-                </div></div>
-                <div className="takeaway"><h3>Organizations involved</h3><div>
-                  <p>{organizations.length ? organizations[0].name + " is a documented " + organizations[0].roles[0].role.toLowerCase() + " in the current shortlist." : "There are no organization roles linked to the trial rows shown."}</p>
-                  {organizations.length > 0 && citation(organizations[0].roles[0].trialId, organizations[0].roles[0].trialId, "record")}
-                </div></div>
+                <div className="takeaways">
+                  <div id="care" className="takeaway"><h3><BookOpen size={16} aria-hidden="true" /> Current care</h3><div>
+                    {brief.care ? <>
+                      <p>{brief.care.text}</p>
+                      {citation(brief.care.citationId, "View guideline evidence")}
+                    </> : <Notice>{brief.careNote ?? "Guideline evidence is unavailable for this run."}</Notice>}
+                    {brief.care && <p className="supporting gap-note">{brief.careNote ?? "The guideline covers selected topics."} Local treatment patterns are outside scope.</p>}
+                    {brief.additionalCare && brief.additionalCare.length > 0 && <details className="care-details">
+                      <summary>More guideline findings <ChevronDown size={14} aria-hidden="true" /></summary>
+                      {brief.additionalCare.map(claim => <div key={claim.citationId}>
+                        <p>{claim.text}</p>{citation(claim.citationId, "View guideline evidence")}
+                      </div>)}
+                    </details>}
+                  </div></div>
+                  <div className="takeaway"><h3><FlaskConical size={16} aria-hidden="true" /> Treatments in development</h3><div>
+                    {watch ? <><p><strong>What to watch</strong> · {watch.name} is listed in a Phase {trialPhases(watch).join(" / ")} study with no results posted.</p>
+                      {citation(watch.id, watch.id, "record")}</> :
+                      <p>{available ? "See the trial section for the current shortlist and filters." : "Trial evidence is unavailable in this run."}</p>}
+                  </div></div>
+                  <div className="takeaway"><h3><Building2 size={16} aria-hidden="true" /> Organizations involved</h3><div>
+                    <p>{organizations.length ? organizations[0].name + " is a documented " + organizations[0].roles[0].role.toLowerCase() + " in the current shortlist." : "There are no organization roles linked to the trial rows shown."}</p>
+                    {organizations.length > 0 && citation(organizations[0].roles[0].trialId, organizations[0].roles[0].trialId, "record")}
+                  </div></div>
+                </div>
               </section>
 
               <form className="surface follow-up" onSubmit={submitFollowUp}>
-                <label htmlFor="follow-up">Ask a follow-up</label>
+                <label htmlFor="follow-up"><span className="icon-tile"><MessageSquare size={17} aria-hidden="true" /></span> Ask a follow-up</label>
                 <div className="follow-up-input">
                   <input id="follow-up" value={followUp} maxLength={180} onChange={event => setFollowUp(event.target.value)} placeholder="Show only phase 3 trials" />
                   <button type="submit" className="button primary" disabled={pending}>Send <ArrowRight size={16} aria-hidden="true" /></button>
@@ -314,18 +366,21 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
                 {brief.registry === "outage" || brief.registry === "fallback" ? <Notice tone="error">
                   <strong>The trial registry is unavailable.</strong>
                   {snapshotVisible && <p>Showing saved records from {displayDate(brief.snapshotDate)}.</p>}
-                  <button type="button" className="button secondary" disabled={pending} onClick={() => load("saved", true, resumeRun ?? undefined)}>{pending ? runStage || "Retrying…" : resumeRun ? "Check briefing status" : "Retry trial search"}</button>
-                </Notice> : snapshotVisible && <p className="supporting">Saved records from {displayDate(brief.snapshotDate)}.</p>}
-                {notice === "error" && <Notice tone="error">The trial shortlist couldn’t reload. Retry the search to try again.</Notice>}
+                  <button type="button" className="button secondary" disabled={pending} onClick={() => load("saved", true)}>
+                    {pending ? "Retrying…" : needsStatusCheck ? "Check briefing status" : "Retry trial search"}
+                  </button>
+                </Notice> : snapshotVisible && <p className="snapshot-note">Saved records from {displayDate(brief.snapshotDate)}.</p>}
+                <RunAnnouncement activity={activity} slow={slow} problem={runProblem} />
+                <RunFeedback activity={activity} slow={slow} problem={runProblem} />
 
                 <div className="filters">
-                  <label htmlFor="trial-phase">Phase<select id="trial-phase" ref={phaseSelect} value={phase} onChange={event => changeFilters(event.target.value, status)}>
+                  <div className="filter-field"><label htmlFor="trial-phase">Phase</label><select id="trial-phase" ref={phaseSelect} value={phase} onChange={event => changeFilters(event.target.value, status)}>
                     <option value="">All phases</option>{["1", "2", "3", "4"].map(value => <option key={value} value={value}>Phase {value}</option>)}
-                  </select></label>
-                  <label htmlFor="registry-status">Registry status<select id="registry-status" value={status} onChange={event => changeFilters(phase, event.target.value)}>
+                  </select></div>
+                  <div className="filter-field"><label htmlFor="registry-status">Registry status</label><select id="registry-status" value={status} onChange={event => changeFilters(phase, event.target.value)}>
                     <option value="">All statuses</option>{[...new Set(brief.trials.map(trial => trial.status).filter(Boolean))].map(value => <option key={value}>{value}</option>)}
-                  </select></label>
-                  {available && <span className="supporting" role="status">Matching studies in shortlist {trials.length}</span>}
+                  </select></div>
+                  {available && <span className="filter-count" role="status"><strong>{trials.length}</strong> matching studies in shortlist</span>}
                 </div>
                 {(phase || status) && <div className="filters">
                   {phase && <button type="button" className="chip" aria-label="Clear phase filter" onClick={() => { changeFilters("", status); phaseSelect.current?.focus(); }}>Phase {phase} <X size={13} aria-hidden="true" /></button>}
@@ -369,7 +424,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
               </section>
 
               {brief.burden && brief.burden.status !== "not_requested" && <section className="surface detail-section">
-                <h2>Community burden</h2>
+                <div className="section-heading"><span className="icon-tile"><MapPin size={18} aria-hidden="true" /></span><h2>Community burden</h2></div>
                 {brief.burden.status === "available" && brief.burden.evidence ? <>
                   <p>{brief.burden.location} · {brief.burden.year} modeled adult asthma prevalence: {brief.burden.prevalence}% (95% CI {brief.burden.lower95}–{brief.burden.upper95}%).</p>
                   {citation(brief.burden.evidence.id, "View CDC evidence")}
@@ -377,7 +432,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
               </section>}
 
               <details id="research-activity" className="surface activity">
-                <summary><BookOpen size={17} aria-hidden="true" /> View research activity</summary>
+                <summary><span className="icon-tile"><BookOpen size={17} aria-hidden="true" /></span> View research activity <ChevronDown className="disclosure-icon" size={18} aria-hidden="true" /></summary>
                 <dl className="evidence-fields">
                   <div><dt>Source</dt><dd>ClinicalTrials.gov</dd></div>
                   <div><dt>Evidence mode</dt><dd>{snapshotVisible ? "Saved records" : brief.registry === "outage" && brief.activity ? "Registry unavailable" : brief.activity ? "Live search" : "Simulated registry response"}</dd></div>

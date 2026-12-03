@@ -7,9 +7,11 @@ from datetime import datetime, timezone
 from uuid import NAMESPACE_URL, uuid5
 
 import httpx
+from pydantic import TypeAdapter
 from qdrant_client import QdrantClient, models
 
 from briefing.contracts import CareClaim, Evidence, EvidenceField
+from briefing.source_http import call_source
 
 GUIDE = (
     "https://www.nhlbi.nih.gov/sites/default/files/publications/"
@@ -88,13 +90,19 @@ class GuidelineIndex:
         self.collection = "adult_asthma_" + hashlib.sha256(contents.encode()).hexdigest()[:16]
 
     def embed(self, texts: list[str]) -> list[list[float]]:
-        response = httpx.post(
-            f"{ollama_url()}/api/embed",
-            json={"model": self.model, "input": texts},
-            timeout=20,
+        def decode(response: httpx.Response) -> list[list[float]]:
+            vectors = TypeAdapter(list[list[float]]).validate_python(response.json()["embeddings"])
+            if len(vectors) != len(texts) or any(not vector or len(vector) != len(vectors[0]) for vector in vectors):
+                raise ValueError("Invalid embedding count or dimensions")
+            return vectors
+
+        return call_source(
+            "ollama.embed",
+            lambda: httpx.post(
+                f"{ollama_url()}/api/embed", json={"model": self.model, "input": texts}, timeout=20,
+            ),
+            decode,
         )
-        response.raise_for_status()
-        return response.json()["embeddings"]
 
     def ingest(self) -> None:
         if self.client.collection_exists(self.collection):

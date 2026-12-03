@@ -35,8 +35,9 @@ Open the briefing on local port 3000 and enter **Asthma**. Optionally enter **26
 
 ## FastAPI contract
 
-- `POST /runs` accepts `{"condition":"adult asthma","countyFips":"26163"}`. The FIPS field is optional. An accepted request returns HTTP 202 with a run ID and a Location header. Only the adult asthma aliases enter the queue.
+- `POST /runs` accepts `{"condition":"adult asthma","countyFips":"26163"}`. The FIPS field is optional. An accepted request returns HTTP 202 with a run ID and a Location header. Only the adult asthma aliases enter the queue. The frontend sends an optional UUID `requestId` so resending an unconfirmed submission with the same scope returns the existing run.
 - `GET /runs/{id}` returns queued, running, completed, or failed status. A completed response has `brief.sections.standardOfCare`, `emergingTreatments`, `organizationsInvolved`, `regulatoryEvidence`, and `populationBurden`. Evidence entries are keyed by citation ID. The Next.js [run adapter](frontend/lib/run-contract.ts) validates these sections and citation types before the frontend renders the brief. Phase and status filters use the returned shortlist and its documented organization roles.
+- A running response may include a `stage` for guideline retrieval, trial search preparation, registry search, optional county data retrieval, or briefing validation. The worker writes each stage when the corresponding work begins. Stages are tied to the current lease and are cleared on reclaim or completion.
 - `standardOfCare.status=unavailable` sets an empty claims list. The registry distinguishes a live shortlist, zero eligible matches, outage, and a dated saved fallback. CDC distinguishes available, no coverage, unavailable, and not requested.
 - OpenAPI is served at `/docs` on port 8765. Source endpoints and gaps are documented in the [source integration note](docs/research/adult-asthma-source-integration.md).
 
@@ -47,6 +48,14 @@ The API and worker share a SQLite queue in `.briefing-state/`. The worker claims
 The LangGraph tool call uses local Ollama. The activity drawer labels application-default selection separately when Ollama is unavailable or returns no valid tool call. The brief projects reviewed claims and normalized records through Pydantic and validates citation references before publication. Trial and optional CDC data are fetched live. The FDA indication comes from a reviewed fixed record. The API runs on loopback for the single-user demo.
 
 Set `BRIEFING_STATE_DIR` for a separate local queue and index, or `BRIEFING_API_URL` in the frontend when changing the API origin. Run backend checks with `uv run python -m pytest -q` and frontend checks with `npm --prefix frontend run typecheck`.
+
+### Tracing and source retries
+
+Set `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, and optionally `LANGSMITH_PROJECT` (defaults to `agent-interview`) in the worker's local `.env`, then restart the worker. Each run records the LangGraph collection and validation stages and a child span for each source attempt. Span output includes attempt number, HTTP status when available, retry decision, counts, and evidence availability. The worker disables automatic LangGraph payload tracing and emits its own summaries. Trace inputs are empty. Request values, provider bodies, briefing text, IDs from the application queue, and raw exception messages stay out of the trace.
+
+Each read-only source operation can make two total calls. A transport error, timeout, HTTP 408/429/5xx, or invalid response triggers one retry after 250 ms. Other HTTP failures stop immediately. The trial search makes distinct Phase 3 and Phase 2 page requests and an optional registry-version request. The retry limit applies separately to each request within a worker execution. If the study search still fails, the graph uses the existing dated snapshot or marks the pipeline unavailable. Version failure leaves the timestamp unknown. Ollama tool-selection failure uses labeled default arguments, and unavailable guideline or CDC sources retain their existing section statuses.
+
+Source spans report `http_<status>`, `timeout`, `transport_error`, or `invalid_response`. The validation stage reports `invalid_brief` for a rejected briefing contract. Review these in the configured LangSmith project alongside the parent stage's outcome.
 
 ## Give Codex this kickoff prompt
 
