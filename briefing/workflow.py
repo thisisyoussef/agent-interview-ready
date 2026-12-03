@@ -5,7 +5,7 @@ from typing import Callable, Literal, TypedDict
 import httpx
 from langgraph.graph import END, START, StateGraph
 from langsmith import Client
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from briefing.burden import county_burden
 from briefing.conditions import PROFILES, ConditionProfile
@@ -36,51 +36,56 @@ class State(TypedDict, total=False):
     brief: Brief
 
 
-def select_search(profile: ConditionProfile = PROFILES["asthma"]) -> tuple[SearchArgs, OperationOutcome]:
-    arguments = SearchArgs(condition=profile.registry_query, population="adult-inclusive")
+class SearchDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
-    def decode(response: httpx.Response) -> SearchArgs:
-        calls = response.json()["message"].get("tool_calls", [])
-        if calls == [] or calls is None:
-            raise EmptySourceResponse("No trial search tool call")
-        if not isinstance(calls, list) or len(calls) != 1 or calls[0]["function"]["name"] != TOOL:
-            raise ValueError("Expected one trial search tool call")
-        requested = SearchArgs.model_validate(calls[0]["function"]["arguments"])
-        if requested != arguments:
+    tool: Literal["search_clinical_trials", "no_tool"]
+    arguments: SearchArgs | None
+
+
+def select_search(profile: ConditionProfile = PROFILES["asthma"]) -> tuple[SearchArgs, OperationOutcome]:
+    default = SearchArgs(condition=profile.registry_query, population="adult-inclusive")
+    schema = SearchDecision.model_json_schema()
+    schema["$defs"]["SearchArgs"]["properties"]["condition"]["const"] = default.condition
+
+    def decode(response: httpx.Response) -> SearchArgs | None:
+        content = response.json()["message"].get("content")
+        if content is None or (isinstance(content, str) and not content.strip()):
+            raise EmptySourceResponse("No trial search decision")
+        decision = SearchDecision.model_validate_json(content)
+        if decision.tool == "no_tool" and decision.arguments is None:
+            return None
+        if decision.tool != TOOL or decision.arguments != default:
             raise ValueError("Trial search arguments differ from the confirmed condition scope")
-        return requested
+        return decision.arguments
 
     try:
-        return call_source(
+        # A structured decision keeps this routing step within a small generation budget.
+        selected = call_source(
             "ollama.chat",
             lambda: httpx.post(f"{ollama_url()}/api/chat", timeout=35, json={
                 "model": os.getenv("BRIEFING_TOOL_MODEL", "qwen3:4b"),
                 "stream": False,
-                "think": True,
-                "options": {"temperature": 0, "num_predict": 512, "num_ctx": 2048},
+                "think": False,
+                "options": {"temperature": 0, "num_predict": 96, "num_ctx": 2048},
+                "format": schema,
                 "messages": [
+                    {"role": "system", "content":
+                        "Choose whether to call search_clinical_trials. It searches ClinicalTrials.gov for "
+                        "adult-inclusive treatment trials. If the request is in scope, return the tool with its "
+                        "arguments. For an out-of-scope request, return no_tool with null arguments."},
                     {"role": "user", "content":
-                        f"Call the provided tool to find treatments and sponsors for {profile.scope.condition}. /no_think"},
+                        f"Find treatments being studied for {profile.scope.condition}. "
+                        f"Use {profile.registry_query!r} as the registry condition."},
                 ],
-                "tools": [{"type": "function", "function": {
-                    "name": TOOL,
-                    "description": f"Search trial records for {profile.scope.condition} with population adult-inclusive",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "condition": {"type": "string", "enum": [arguments.condition]},
-                            "population": {"type": "string", "enum": [arguments.population]},
-                        },
-                        "required": ["condition", "population"],
-                    },
-                }}],
             }),
             decode,
-        ), "available"
+        )
+        return (selected, "available") if selected is not None else (default, "empty")
     except EmptySourceResponse:
-        return arguments, "empty"
+        return default, "empty"
     except (httpx.HTTPError, httpx.InvalidURL, ValueError):
-        return arguments, "failed"
+        return default, "failed"
 
 
 def build_workflow(index: GuidelineIndex | None, saved: Callable[[], RegistryResult | None],
