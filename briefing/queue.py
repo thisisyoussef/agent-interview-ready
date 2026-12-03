@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import time
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from math import ceil
@@ -17,7 +18,7 @@ MAX_ATTEMPTS = 2
 
 # Approximate generation budgets in workflow order. Provider retries can exceed them.
 STAGE_ESTIMATES: dict[RunStage, int] = {
-    "guidelines": 5,
+    "guidelines": 10,
     "prepare_trial_search": 20,
     "trial_search": 10,
     "community_burden": 5,
@@ -115,16 +116,16 @@ class RunQueue:
             id=run_id, status="queued", estimatedSecondsRemaining=estimate_seconds(None, 0, county_fips),
         )
 
-    def read(self, run_id: str, *, allowed_scope: ConditionScope | None = None) -> RunView | None:
+    def read(self, run_id: str, *, scope_visible: Callable[[ConditionScope], bool] | None = None) -> RunView | None:
         with self.connection() as db:
             row = db.execute("""
                 SELECT id, status, brief, stage, lease, county_fips, stage_started, scope
                 FROM runs WHERE id = ?
             """, (run_id,)).fetchone()
-        if row is None or (allowed_scope is not None and self._scope(row) != allowed_scope):
+        if row is None or (scope_visible is not None and not scope_visible(self._scope(row))):
             return None
         run = self._view(row)
-        if allowed_scope is not None and run.brief is not None and run.brief.scope != allowed_scope:
+        if run.brief is not None and run.brief.scope != self._scope(row):
             return None
         return run
 

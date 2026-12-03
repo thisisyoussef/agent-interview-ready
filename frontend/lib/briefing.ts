@@ -1,6 +1,21 @@
+export const collectedEvidenceKinds = {
+  healthTopics: "Health topic evidence",
+  practiceLiterature: "Literature evidence",
+  drugLabels: "Drug label reference",
+} as const;
+
+export type PackProvider = keyof typeof collectedEvidenceKinds;
+export type CollectedPack = {
+  collectedAt: string;
+  sources: Record<PackProvider, {
+    status: "available" | "empty" | "failed";
+    citationIds: string[];
+  }>;
+};
+
 export type Evidence = {
   id: string;
-  kind: "Guideline evidence" | "Study record evidence" | "FDA evidence" | "CDC evidence";
+  kind: "Guideline evidence" | "Study record evidence" | "FDA evidence" | "CDC evidence" | typeof collectedEvidenceKinds[PackProvider];
   title: string;
   publisher: string;
   location: string;
@@ -45,12 +60,17 @@ export const asthmaScope: ConditionScope = {
   registryPolicyVersion: "adult-asthma-1", evidencePackVersion: "nhlbi-2020-fda-1",
 };
 
-export type ConditionOption = { scope: ConditionScope; coverage: "pilot" | "registry_only"; countyBurden: boolean };
+export function isRegistryLookup(scope: ConditionScope) {
+  return scope.conditionId.startsWith("lookup-");
+}
+
+export type ConditionOption = { scope: ConditionScope; coverage: "pilot" | "live_sources" | "registry_only"; countyBurden: boolean };
 export type ConditionResolution = { status: "matched" | "needs_confirmation" | "unresolved"; options: ConditionOption[] };
 
 export const researchOperations = [
   "queryEmbedding", "guidelineSearch", "toolSelection", "phase3Search",
-  "phase2Search", "unphasedSearch", "registryVersion", "countyEstimate",
+  "phase2Search", "unphasedSearch", "conditionSearch", "registryVersion", "countyEstimate",
+  "healthTopics", "practiceLiterature", "drugLabels",
 ] as const;
 export type ResearchOperation = (typeof researchOperations)[number];
 export type ResearchOutcome = "available" | "empty" | "failed" | "skipped";
@@ -68,6 +88,7 @@ export type Brief = {
   evidence: Record<string, Evidence>;
   additionalCare?: NonNullable<Brief["care"]>[];
   approval?: Brief["care"];
+  collectedPack?: CollectedPack | null;
   burden?: {
     status: "not_requested" | "no_coverage" | "unavailable" | "available";
     reason?: string;

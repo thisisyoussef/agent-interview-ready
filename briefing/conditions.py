@@ -1,10 +1,27 @@
-"""Local condition terminology and approved registry queries for adult briefs."""
+"""Condition resolution and scope-specific registry queries for adult briefs."""
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from hashlib import sha256
+from unicodedata import normalize
 
-from briefing.contracts import ASTHMA_SCOPE, ConditionScope
+from briefing.contracts import ASTHMA_SCOPE, LOOKUP_POLICY, ConditionScope
+
+LOOKUP_PREFIX = "lookup-"
+PERSONAL_TEXT = re.compile(
+    r"^(?:i|i am) |\b(?:i'm|i've|my|me|we|our|you|your|patient|patients|"
+    r"diagnos\w*|prescri\w*|dos(?:e|es|age|ing)|puffs?|"
+    r"how|what|why|when|where|should|can i|could i|"
+    r"date of birth|birth date|dob|mrn|medical record|ssn|phone number|\d+\s*(?:mg|mcg))\b"
+    r"|\b\d{1,4}[-/]\d{1,2}[-/]\d{2,4}\b",
+    re.I,
+)
+
+
+def condition_words(text: str) -> str:
+    text = re.sub(r"['’]s\b", "", normalize("NFKC", text).casefold())
+    return " ".join(re.findall(r"[^\W_]+", text))
 
 
 @dataclass(frozen=True)
@@ -18,7 +35,21 @@ class ConditionProfile:
     burden_measure: str | None = None
     include_unphased: bool = True
 
+    @property
+    def is_lookup(self) -> bool:
+        return self.scope.registryPolicyVersion == LOOKUP_POLICY
+
     def matches_study(self, title: str, conditions: list[str]) -> bool:
+        if self.is_lookup:
+            term = condition_words(self.scope.condition)
+            labels = [condition_words(label) for label in conditions]
+            # A single, matching condition label can support a title that uses
+            # an acronym. Require corroboration in the title for mixed labels.
+            return labels == [term] or (
+                f" {term} " in f" {condition_words(title)} "
+                and any(f" {term} " in f" {label} " for label in labels)
+            )
+
         def match(text: str) -> bool:
             return re.search(self.registry_pattern, text, re.I) is not None
 
@@ -155,15 +186,61 @@ AMBIGUOUS = {
 }
 
 
-def hosted_scope() -> ConditionScope | None:
-    """The authenticated public demo only serves the reviewed asthma scope."""
-    return ASTHMA_SCOPE if os.getenv("BRIEFING_API_TOKEN") else None
+def hosted() -> bool:
+    return bool(os.getenv("BRIEFING_API_TOKEN"))
+
+
+def scope_visible(scope: ConditionScope) -> bool:
+    return not hosted() or scope == ASTHMA_SCOPE or scope.evidencePackVersion is None
+
+
+def available_profile(profile: ConditionProfile) -> ConditionProfile:
+    if scope_visible(profile.scope):
+        return profile
+    return replace(profile, scope=profile.scope.model_copy(update={"evidencePackVersion": None}))
+
+
+def lookup_profile(text: str) -> ConditionProfile | None:
+    label = " ".join(normalize("NFKC", text).replace("’", "'").split())
+    words = condition_words(label)
+    if (
+        not 2 <= len(label) <= 180
+        or not re.fullmatch(r"[^\W_](?:[^\W_]|[ ,·.()+’'/-])*", label)
+        or any(char in text for char in "\n\r\t")
+        or not any(char.isalpha() for char in words)
+        or PERSONAL_TEXT.search(label)
+    ):
+        return None
+    # Case and spacing variants share registry identity. Keep the supplied
+    # capitalization for display, including gene symbols and abbreviations.
+    key = sha256(label.casefold().encode()).hexdigest()[:48]
+    return ConditionProfile(
+        scope=ConditionScope(
+            conditionId=f"{LOOKUP_PREFIX}{key}", condition=label, registryPolicyVersion=LOOKUP_POLICY,
+        ),
+        aliases=(),
+        registry_query=f'"{label}"',
+        registry_pattern="",
+    )
+
+
+def profile_for_scope(scope: ConditionScope) -> ConditionProfile | None:
+    if scope.conditionId.startswith(LOOKUP_PREFIX):
+        profile = lookup_profile(scope.condition)
+    else:
+        profile = PROFILES.get(scope.conditionId)
+        if profile and scope.evidencePackVersion is None:
+            profile = replace(profile, scope=profile.scope.model_copy(update={"evidencePackVersion": None}))
+    return profile if profile and profile.scope == scope else None
 
 
 def resolve_condition(text: str) -> tuple[bool, list[ConditionProfile]]:
-    normalized = " ".join(text.casefold().replace("’", "'").split())
+    normalized = " ".join(normalize("NFKC", text).casefold().replace("’", "'").split())
     if normalized in AMBIGUOUS:
-        return False, [PROFILES[condition_id] for condition_id in AMBIGUOUS[normalized]]
+        suggestions = [PROFILES[condition_id] for condition_id in AMBIGUOUS[normalized]]
+        if len(normalized) >= 5 and (lookup := lookup_profile(text)):
+            suggestions.append(lookup)
+        return False, suggestions
     exact = [profile for profile in PROFILES.values()
              if normalized in profile.aliases or normalized == profile.scope.condition.casefold()]
     if exact:
@@ -172,7 +249,11 @@ def resolve_condition(text: str) -> tuple[bool, list[ConditionProfile]]:
         return False, sorted(PROFILES.values(), key=lambda profile: (
             profile.scope.evidencePackVersion is None, profile.scope.condition.casefold(),
         ))
-    return False, [
+    suggestions = [
         profile for profile in PROFILES.values()
         if len(normalized) >= 3 and any(alias.startswith(normalized) for alias in profile.aliases)
     ]
+    lookup = lookup_profile(text)
+    if lookup:
+        suggestions.append(lookup)
+    return False, suggestions

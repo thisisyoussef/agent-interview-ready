@@ -18,11 +18,13 @@ LangSmith records the span times, duration, and parent-child relationships. Ever
 | `select_trial_tool`, `ollama.chat` | Offered tool and configured model | Model outcome, model or application-default selection, and the fixed arguments validated for the tool. Ollama reports selection or abstention, argument validation, and token counts when supplied. |
 | `ollama.embed` | Configured model, ingestion or retrieval, text count | Vector count and dimensions |
 | `search_trials`, `clinicaltrials.studies.phase2`, `clinicaltrials.studies.phase3`, optional `clinicaltrials.studies.na`, `clinicaltrials.version` | Validated condition and population, snapshot age limit, phase, page size, and shortlist limit on their respective spans | Per-phase candidates, eligible-study flag, selected count, and version timestamp presence. The parent reports live candidate count, operation outcomes, final registry mode, study count, and snapshot decision and age when applicable. |
+| `clinicaltrials.studies.condition` | Page size and shortlist limit | Counts for the all-phase search used by open condition lookup |
+| `medlineplus.health_topics`, `pubmed.search`, `pubmed.summaries`, `openfda.drug_labels` | Standard attempt inputs | Record counts or a coded source failure |
 | `retrieve_county_burden`, `cdc.places` | County requested, measure configured, CDC dataset, measure, and estimate type | Available, no coverage, unavailable, or not requested on the parent. After a successful CDC response, the source span shows the estimate status. |
 | `validate_brief` | Guideline and study counts, registry mode, county evidence present | Evidence count and citation validation result. A rejected contract includes a validation error count. |
 | Every HTTP attempt | Attempt number, maximum attempts, timeout in seconds, and the operation inputs above | HTTP status if received, whether failure is retryable, actual retry decision, delay if retrying, and a safe failure code or decoded result summary |
 
-The worker sends catalog scope, validated arguments, configured model labels, counts, and outcomes. Raw submissions, county FIPS, prompts, model responses, vectors, evidence records, queue IDs, lease tokens, and exception text stay local. Native LangGraph payload tracing is disabled. Frontend-only filters and API requests rejected before enqueue do not produce worker traces.
+The worker sends catalog scope, fixed catalog search arguments, configured model labels, counts, and outcomes to LangSmith. The search terms and generated IDs for open conditions are excluded from traces. County FIPS, prompts, model responses, vectors, evidence records, queue IDs, lease tokens, and exception text stay local. Native LangGraph payload tracing is disabled. Frontend-only filters and API requests rejected before enqueue do not produce worker traces.
 
 ## Find the cause
 

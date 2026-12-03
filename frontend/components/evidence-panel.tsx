@@ -9,6 +9,9 @@ const originalLabels = {
   "Study record evidence": "Open study record",
   "FDA evidence": "Open FDA evidence",
   "CDC evidence": "Open CDC dataset",
+  "Health topic evidence": "Open MedlinePlus topic",
+  "Literature evidence": "Open PubMed record",
+  "Drug label reference": "Open DailyMed label",
 };
 
 const sourceIcons = {
@@ -16,6 +19,9 @@ const sourceIcons = {
   "Study record evidence": FlaskConical,
   "FDA evidence": ShieldCheck,
   "CDC evidence": MapPin,
+  "Health topic evidence": BookOpen,
+  "Literature evidence": BookOpen,
+  "Drug label reference": ShieldCheck,
 };
 
 export function EvidencePanel({ source, claim, onClose }: {

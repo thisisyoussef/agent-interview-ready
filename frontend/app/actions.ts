@@ -1,7 +1,7 @@
 "use server";
 
 import { readEvidencePacket } from "../lib/evidence-packet";
-import { isPersonalRequest, type Brief, type ConditionResolution, type ConditionScope, type Run, type Scenario } from "../lib/briefing";
+import { isPersonalRequest, isRegistryLookup, type Brief, type ConditionResolution, type ConditionScope, type Run, type Scenario } from "../lib/briefing";
 import { parseRun, resolutionContract, runId, scopeContract } from "../lib/run-contract";
 
 export async function generateAdultAsthmaBrief(scenario: Scenario): Promise<Brief | null> {
@@ -42,13 +42,17 @@ export async function findCondition(query: string): Promise<ConditionResolution>
 }
 
 export async function startBriefing(scope: ConditionScope, requestId: string, countyFips?: string): Promise<Run> {
-  const { conditionId, population, careJurisdiction, approvalJurisdiction, trialGeography } = scopeContract.parse(scope);
+  const validated = scopeContract.parse(scope);
+  const { conditionId, condition, population, careJurisdiction, approvalJurisdiction, trialGeography } = validated;
   runId.parse(requestId);
   if (countyFips && !/^\d{5}$/.test(countyFips)) throw new Error("Invalid county FIPS");
   const response = await fetch(apiUrl("/runs"), {
     method: "POST",
     headers: apiHeaders(),
-    body: JSON.stringify({ conditionId, population, careJurisdiction, approvalJurisdiction, trialGeography, requestId, countyFips: countyFips || undefined }),
+    body: JSON.stringify({
+      conditionId, condition: isRegistryLookup(validated) ? condition : undefined,
+      population, careJurisdiction, approvalJurisdiction, trialGeography, requestId, countyFips: countyFips || undefined,
+    }),
     cache: "no-store",
     redirect: "error",
     signal: AbortSignal.timeout(5000),
