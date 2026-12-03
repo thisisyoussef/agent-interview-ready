@@ -5,5 +5,5 @@ export default async function Page({ searchParams }: {
 }) {
   const { demo } = await searchParams;
   const hostedBackend = Boolean(process.env.BRIEFING_API_URL && process.env.BRIEFING_API_TOKEN);
-  return <BriefingWorkspace showScenarios={demo === "saved" || (demo === "1" && !hostedBackend)} />;
+  return <BriefingWorkspace hostedDemo={hostedBackend} showScenarios={demo === "saved" || (demo === "1" && !hostedBackend)} />;
 }

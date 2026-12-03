@@ -5,6 +5,7 @@ import time
 from dotenv import load_dotenv
 from qdrant_client import QdrantClient
 
+from briefing.conditions import PROFILES, hosted_scope
 from briefing.evidence import GuidelineIndex
 from briefing.queue import RunQueue, state_dir
 from briefing.telemetry import trace_client, trace_execution
@@ -26,16 +27,22 @@ def main():
     directory.mkdir(parents=True, exist_ok=True)
     index_client = QdrantClient(path=str(directory / "qdrant"))
     try:
-        index = GuidelineIndex(index_client)
-        try:
-            with trace_execution("briefing.ingest_guidelines", langsmith) as output:
-                index.ingest()
-                output.update(status="ok", guideline_count=len(index.pack))
-            logger.info("Guideline pack installed: %s", index.collection)
-        except Exception as error:
-            if args.ingest_only:
-                raise
-            logger.warning("Guideline pack setup unavailable (%s)", type(error).__name__)
+        allowed = hosted_scope()
+        indexes = {
+            condition_id: GuidelineIndex(index_client, profile.scope)
+            for condition_id, profile in PROFILES.items()
+            if profile.scope.evidencePackVersion and (allowed is None or profile.scope == allowed)
+        }
+        for condition_id, index in indexes.items():
+            try:
+                with trace_execution("briefing.ingest_guidelines", langsmith) as output:
+                    index.ingest()
+                    output.update(status="ok", guideline_count=len(index.pack))
+                logger.info("Guideline pack installed: %s", index.collection)
+            except Exception as error:
+                if args.ingest_only:
+                    raise
+                logger.warning("Guideline pack setup unavailable for %s (%s)", condition_id, type(error).__name__)
         if args.ingest_only:
             return
         queue = RunQueue(directory / "runs.sqlite")
@@ -46,9 +53,14 @@ def main():
                 time.sleep(0.4)
                 continue
             try:
+                profile = PROFILES[claim.scope.conditionId]
+                if allowed is not None and claim.scope != allowed:
+                    raise ValueError("Queued scope is outside the public demo")
+                if claim.scope != profile.scope:
+                    raise ValueError("Queued scope uses a condition policy or evidence pack that is no longer installed")
                 graph = build_workflow(
-                    index, queue.latest_live_registry,
-                    lambda value: queue.save_checkpoint(claim, value), claim.county_fips,
+                    indexes.get(profile.scope.conditionId), lambda: queue.latest_live_registry(claim.scope),
+                    lambda value: queue.save_checkpoint(claim, value), claim.county_fips, profile,
                     record_stage=lambda stage: queue.record_stage(claim, stage),
                 )
                 checkpoint = Checkpoint.model_validate_json(claim.checkpoint) if claim.checkpoint else None

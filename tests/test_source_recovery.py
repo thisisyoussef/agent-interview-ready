@@ -40,8 +40,8 @@ def test_registry_calls_keep_independent_results(monkeypatch, phase3, phase2, ve
 
     client = httpx.Client(transport=httpx.MockTransport(respond))
     monkeypatch.setattr("briefing.registry.httpx.Client", lambda **_: client)
-    monkeypatch.setattr("briefing.registry.normalize", lambda _: TRIAL)
-    monkeypatch.setattr(workflow, "select_search", lambda: (ARGUMENTS, "available"))
+    monkeypatch.setattr("briefing.registry.normalize", lambda _record, _profile: TRIAL)
+    monkeypatch.setattr(workflow, "select_search", lambda _profile: (ARGUMENTS, "available"))
 
     def saved():
         assert pipeline in {"outage", "fallback"}
@@ -82,8 +82,8 @@ def test_guideline_coverage_is_distinct_from_call_failure(monkeypatch, embed_pay
         return SimpleNamespace(points=[])
 
     monkeypatch.setattr("briefing.evidence.httpx.post", embed)
-    monkeypatch.setattr(workflow, "select_search", lambda: (ARGUMENTS, "empty"))
-    monkeypatch.setattr(workflow, "search_clinical_trials", lambda _: workflow.RegistryResult(
+    monkeypatch.setattr(workflow, "select_search", lambda _profile: (ARGUMENTS, "empty"))
+    monkeypatch.setattr(workflow, "search_clinical_trials", lambda _arguments, _profile: workflow.RegistryResult(
         trials=[TRIAL], retrievedAt=datetime.now(timezone.utc), mode="live",
     ))
     graph = workflow.build_workflow(GuidelineIndex(SimpleNamespace(query_points=query)), lambda: None, lambda _: True)

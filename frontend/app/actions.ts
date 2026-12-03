@@ -1,8 +1,8 @@
 "use server";
 
 import { readEvidencePacket } from "../lib/evidence-packet";
-import type { Brief, Run, Scenario } from "../lib/briefing";
-import { parseRun, runId } from "../lib/run-contract";
+import { isPersonalRequest, type Brief, type ConditionResolution, type ConditionScope, type Run, type Scenario } from "../lib/briefing";
+import { parseRun, resolutionContract, runId, scopeContract } from "../lib/run-contract";
 
 export async function generateAdultAsthmaBrief(scenario: Scenario): Promise<Brief | null> {
   switch (scenario) {
@@ -27,13 +27,28 @@ function apiHeaders() {
   return headers;
 }
 
-export async function startBriefing(requestId: string, countyFips?: string): Promise<Run> {
+export async function findCondition(query: string): Promise<ConditionResolution> {
+  if (typeof query !== "string" || query.length > 180 || isPersonalRequest(query)) {
+    return { status: "unresolved", options: [] };
+  }
+  const response = await fetch(apiUrl("/conditions?" + new URLSearchParams({ q: query })), {
+    headers: apiHeaders(),
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) throw new Error("Could not resolve the condition");
+  return resolutionContract.parse(await response.json());
+}
+
+export async function startBriefing(scope: ConditionScope, requestId: string, countyFips?: string): Promise<Run> {
+  const { conditionId, population, careJurisdiction, approvalJurisdiction, trialGeography } = scopeContract.parse(scope);
   runId.parse(requestId);
   if (countyFips && !/^\d{5}$/.test(countyFips)) throw new Error("Invalid county FIPS");
   const response = await fetch(apiUrl("/runs"), {
     method: "POST",
     headers: apiHeaders(),
-    body: JSON.stringify({ condition: "adult asthma", countyFips: countyFips || undefined, requestId }),
+    body: JSON.stringify({ conditionId, population, careJurisdiction, approvalJurisdiction, trialGeography, requestId, countyFips: countyFips || undefined }),
     cache: "no-store",
     redirect: "error",
     signal: AbortSignal.timeout(5000),

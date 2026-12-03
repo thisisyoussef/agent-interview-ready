@@ -65,7 +65,7 @@ P0 is required for the demo. P1 is next, P2 is later, and P3 is optional. This d
 
 #### SCREEN 5 — Coverage and recovery
 
-- Unsupported condition input shows “Guideline coverage is available for adult asthma.” Offer [Use adult asthma].
+- An unmatched condition offers [Browse supported conditions] with a coverage label for each choice. Conditions with trial-only coverage can still generate a study and organization briefing.
 - A completed guideline search with no usable passages shows “Insufficient guideline evidence.” A failed retrieval path shows “Current care unavailable.” Research activity identifies the embedding or guideline search outcome.
 - A completed trial search with zero eligible matches shows “No matching trials.” Offer [Clear phase filter] when a filter is active. If a phase search fails and the other returns studies, show “Trial results are incomplete,” identify the failed phase, and keep the returned studies and documented organization roles visible.
 - When a phase search fails and there are no usable live studies, show “Live trial evidence is unavailable.” Keep other supported sections readable and offer [Refresh briefing]. If verified saved records are available, also show “Showing saved records from {date}.”

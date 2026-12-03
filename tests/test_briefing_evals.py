@@ -20,7 +20,7 @@ def index(monkeypatch):
         def retrieve(self):
             return guideline_pack()
 
-    monkeypatch.setattr(workflow, "select_search", lambda: (ARGUMENTS, "empty"))
+    monkeypatch.setattr(workflow, "select_search", lambda _profile: (ARGUMENTS, "empty"))
     return ReviewedGuidelines()
 
 
@@ -125,7 +125,7 @@ def test_e06_organization_has_each_study_role_once(evidence_brief):
 def test_e07_distinguishes_empty_search_from_failure(
     index, monkeypatch, times_out, pipeline_status, organizations_status
 ):
-    def search(_arguments):
+    def search(_arguments, _profile):
         if times_out:
             raise httpx.ReadTimeout("Synthetic registry timeout")
         return RegistryResult(trials=[], retrievedAt=AS_OF, mode="live")

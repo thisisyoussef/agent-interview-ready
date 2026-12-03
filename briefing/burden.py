@@ -11,27 +11,32 @@ DATASET = "https://data.cdc.gov/resource/swc5-untb.json"
 SOURCE = "https://data.cdc.gov/500-Cities-Places/PLACES-Local-Data-for-Better-Health-County-Data-20/swc5-untb/data"
 
 
-def county_burden(fips: str | None) -> Burden:
+MEASURES = {"CASTHMA": "Current asthma among adults", "COPD": "COPD among adults"}
+
+
+def county_burden(fips: str | None, measure: str | None = "CASTHMA") -> Burden:
     if fips is None:
         return Burden(status="not_requested", reason="Provide a county FIPS code to include CDC PLACES estimates.")
+    if measure not in MEASURES:
+        return Burden(status="no_coverage", fips=fips, reason="No county measure is configured for this condition.")
     try:
         return call_source(
             "cdc.places",
             lambda: httpx.get(DATASET, timeout=8, params={
-                "locationid": fips, "measureid": "CASTHMA", "datavaluetypeid": "CrdPrv", "$limit": 2,
+                "locationid": fips, "measureid": measure, "datavaluetypeid": "CrdPrv", "$limit": 2,
             }),
-            lambda response: decode_burden(response, fips),
+            lambda response: decode_burden(response, fips, measure),
         )
     except (httpx.HTTPError, KeyError, TypeError, ValueError):
         return Burden(status="unavailable", fips=fips, reason="The CDC PLACES estimate could not be retrieved.")
 
 
-def decode_burden(response: httpx.Response, fips: str) -> Burden:
+def decode_burden(response: httpx.Response, fips: str, measure: str) -> Burden:
     rows = response.json()
     if not isinstance(rows, list):
         raise ValueError("Invalid CDC dataset response")
     if not rows:
-        return Burden(status="no_coverage", fips=fips, reason="No adult asthma estimate is available in this CDC release.")
+        return Burden(status="no_coverage", fips=fips, reason="No county estimate is available for this condition in this CDC release.")
     if len(rows) != 1:
         raise ValueError("Expected a single county estimate in the pinned release")
     row = rows[0]
@@ -49,7 +54,7 @@ def decode_burden(response: httpx.Response, fips: str) -> Burden:
         status="available", fips=fips, location=location, year=int(row["year"]),
         prevalence=estimate, lower95=low, upper95=high,
         evidence=Evidence(
-            id=f"cdc-places-2025-{fips}", kind="CDC evidence", title="Current asthma among adults",
+            id=f"cdc-places-2025-{measure}-{fips}", kind="CDC evidence", title=MEASURES[measure],
             publisher="Centers for Disease Control and Prevention",
             location=f"PLACES 2025 county release · {location}", sourceDate=row["year"],
             retrievedAt=datetime.now(timezone.utc), url=SOURCE,

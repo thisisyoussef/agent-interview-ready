@@ -277,7 +277,7 @@
       return;
     }
     if (!/^(adult )?asthma$/i.test(condition)) {
-      message.innerHTML = '<div class="notice">Guideline coverage is available for adult asthma.<br><button type="button" data-action="use-asthma">Use adult asthma</button></div>';
+      message.innerHTML = '<div class="notice">This simulation uses the adult asthma packet. Use the live dashboard for other conditions.<br><button type="button" data-action="use-asthma">Use adult asthma</button></div>';
       return;
     }
     message.textContent = 'Gathering guidelines and trial records…';

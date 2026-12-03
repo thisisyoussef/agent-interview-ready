@@ -32,10 +32,10 @@ def test_workflow_trace_records_attempts_without_payloads(trace_client, monkeypa
     index = Mock()
     index.retrieve.return_value = guideline_pack()
     monkeypatch.setattr(burden.httpx, "get", lambda *args, **kwargs: next(responses))
-    monkeypatch.setattr(workflow, "select_search", lambda: (
+    monkeypatch.setattr(workflow, "select_search", lambda _profile: (
         workflow.SearchArgs(condition="Asthma", population="adult-inclusive"), "empty",
     ))
-    monkeypatch.setattr(workflow, "search_clinical_trials", lambda _: workflow.RegistryResult(
+    monkeypatch.setattr(workflow, "search_clinical_trials", lambda _arguments, _profile: workflow.RegistryResult(
         trials=[], retrievedAt="2026-12-03T00:00:00Z", mode="live",
     ))
 
@@ -119,7 +119,7 @@ def test_phase_retries_and_traces_remain_independent(trace_client, monkeypatch, 
             return httpx.Response(503, text="private-provider-response")
         return httpx.Response(200, json={"studies": [{"phase": phase}]})
 
-    def normalize(record):
+    def normalize(record, _profile):
         phase = record["phase"].removeprefix("PHASE")
         return registry.Trial(
             id=f"NCT0000000{phase}", name=f"Intervention {phase}", phases=[phase], population="Adults",
@@ -130,7 +130,7 @@ def test_phase_retries_and_traces_remain_independent(trace_client, monkeypatch, 
     client = httpx.Client(transport=httpx.MockTransport(handle))
     monkeypatch.setattr(registry.httpx, "Client", lambda **kwargs: client)
     monkeypatch.setattr(registry, "normalize", normalize)
-    monkeypatch.setattr(workflow, "select_search", lambda: (
+    monkeypatch.setattr(workflow, "select_search", lambda _profile: (
         workflow.SearchArgs(condition="Asthma", population="adult-inclusive"), "available",
     ))
     graph = workflow.build_workflow(Mock(retrieve=guideline_pack), lambda: None, lambda _: True)
