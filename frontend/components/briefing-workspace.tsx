@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
-import { ArrowRight, BookOpen, Building2, CalendarDays, ChevronDown, ChevronRight, CircleAlert, FileText, FlaskConical, Globe2, Layers3, MapPin, MessageSquare, Plus, Search, ShieldCheck, Users, X } from "lucide-react";
+import { ArrowRight, BookOpen, Building2, CalendarDays, ChevronDown, ChevronRight, CircleAlert, FileText, FlaskConical, Globe2, MapPin, MessageSquare, Plus, Search, ShieldCheck, Users, X } from "lucide-react";
 import { findCondition, generateAdultAsthmaBrief, readBriefing, startBriefing } from "../app/actions";
 import { asthmaScope, displayDate, isPersonalRequest, organizationsFor, readFollowUp, researchOperations, trialPhases, type Brief, type ConditionOption, type ConditionScope, type ResearchOperation, type ResearchOutcome, type Scenario } from "../lib/briefing";
 import { BriefingMark, BriefingProgress, RunAnnouncement, RunFeedback, type RunActivity, type RunProblem } from "./briefing-progress";
@@ -312,8 +312,8 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
   return (
     <>
       <header className="app-header"><div className="container app-bar">
-        <a href="/" className="brand"><span className="brand-icon"><Layers3 size={19} aria-hidden="true" /></span> Condition briefing</a>
-        <span className="app-context">Health system strategy</span>
+        <a href="/" className="brand"><BriefingMark compact />Scopeleaf</a>
+        <p className="app-context"><span>Fictional client</span><strong>Alder Reach Health</strong></p>
       </div></header>
       <main className="container main">
         {!brief && <section className="entry surface">

@@ -1,6 +1,6 @@
-# Healthcare strategy briefing
+# Scopeleaf
 
-This workspace is set up for a live build from the healthcare interview prompt. The goal is a browser tool that gives a health system strategy analyst a cited briefing on a condition’s standard of care, treatments in development, and the organizations involved.
+Scopeleaf gives health system strategy analysts a cited briefing on current care, treatments in development, and the organizations involved. The interview demo uses Alder Reach Health, a fictional regional health system preparing for a respiratory service-line review.
 
 ## Start here
 
