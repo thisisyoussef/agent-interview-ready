@@ -50,6 +50,12 @@ The LangGraph tool call uses local Ollama. The activity drawer labels applicatio
 
 Set `BRIEFING_STATE_DIR` for a separate local queue and index, or `BRIEFING_API_URL` in the frontend when changing the API origin. Run backend checks with `uv run python -m pytest -q` and frontend checks with `npm --prefix frontend run typecheck`.
 
+### Hosted demo
+
+The public Vercel frontend sends run requests from its server actions to a single Railway service. Railway runs the FastAPI API, the queue worker, and Ollama in one container. The Railway volume mounted at `/data` holds the SQLite queue, local Qdrant collection, and model downloads. Keep the service at one replica. The entrypoint fetches missing models and ingests the guideline pack before opening the API port. Railway checks `/health` on port 8080.
+
+Set `BRIEFING_API_TOKEN` as a secret on Railway and as a server-only production variable on Vercel. Set `BRIEFING_API_URL` on Vercel to the Railway HTTPS origin. The API requires the shared bearer token for both run endpoints and limits the hosted demo to 20 new runs per hour. Vercel keeps the token on the server. The original public `?demo=1` link opens live generation once both Vercel variables are set. Use `?demo=saved` for the labeled saved scenarios.
+
 ### Tracing and source retries
 
 Set `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, and optionally `LANGSMITH_PROJECT` (defaults to `agent-interview`) in the worker's local `.env`, then restart the worker. Each run records the LangGraph collection and validation stages and a child span for each source attempt. Span output includes attempt number, HTTP status when available, retry decision, counts, and evidence availability. The worker disables automatic LangGraph payload tracing and emits its own summaries. Trace inputs are empty. Request values, provider bodies, briefing text, IDs from the application queue, and raw exception messages stay out of the trace.

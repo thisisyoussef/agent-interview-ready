@@ -1,0 +1,7 @@
+**
+!pyproject.toml
+!uv.lock
+!briefing/
+!briefing/*.py
+!scripts/
+!scripts/serve-hosted-briefing.sh
