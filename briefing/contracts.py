@@ -47,12 +47,20 @@ class SearchArgs(BaseModel):
     population: Literal["adult-inclusive"]
 
 
+OperationOutcome = Literal["available", "empty", "failed", "skipped"]
+Operation = Literal[
+    "queryEmbedding", "guidelineSearch", "toolSelection", "phase3Search",
+    "phase2Search", "registryVersion", "countyEstimate",
+]
+
+
 class RegistryResult(BaseModel):
     trials: list[Trial]
     retrievedAt: datetime
     registryProcessedAt: str | None = None
-    mode: Literal["live", "unavailable", "saved"]
+    mode: Literal["live", "partial", "unavailable", "saved"]
     candidates: int = 0
+    outcomes: dict[Operation, OperationOutcome] = Field(default_factory=dict)
 
 
 class ResearchActivity(BaseModel):
@@ -61,6 +69,7 @@ class ResearchActivity(BaseModel):
     arguments: SearchArgs
     candidates: int
     registryProcessedAt: str | None
+    outcomes: dict[Operation, OperationOutcome] = Field(default_factory=dict)
 
 
 class Burden(BaseModel):
@@ -86,13 +95,13 @@ class Organization(BaseModel):
 
 
 class CareSection(BaseModel):
-    status: Literal["available", "unavailable"]
+    status: Literal["available", "insufficient_evidence", "unavailable"]
     claims: list[CareClaim]
     note: str
 
 
 class PipelineSection(BaseModel):
-    status: Literal["live", "no_matches", "outage", "fallback"]
+    status: Literal["live", "partial", "no_matches", "outage", "fallback"]
     scope: str
     studies: list[Trial]
 
@@ -121,7 +130,7 @@ class Brief(BaseModel):
     approval: CareClaim
     trials: list[Trial]
     evidence: dict[str, Evidence]
-    registry: Literal["live", "no_matches", "outage", "fallback"]
+    registry: Literal["live", "partial", "no_matches", "outage", "fallback"]
     activity: ResearchActivity
     burden: Burden = Field(default_factory=lambda: Burden(status="not_requested"))
 
@@ -140,10 +149,16 @@ class Brief(BaseModel):
                 if entry not in organization.roles:
                     organization.roles.append(entry)
         claims = [self.care, *self.additionalCare] if self.care else self.additionalCare
+        guideline_outcome = self.activity.outcomes.get("guidelineSearch")
         return Sections(
             standardOfCare=CareSection(
-                status="available" if claims else "unavailable", claims=claims,
-                note="The NHLBI pack covers selected topics." if claims else "Guideline evidence is unavailable for this run.",
+                status="available" if claims else "insufficient_evidence" if guideline_outcome == "empty" else "unavailable",
+                claims=claims,
+                note=(
+                    "The NHLBI pack covers selected topics." if claims else
+                    "The guideline search found insufficient evidence for a care summary." if guideline_outcome == "empty" else
+                    "Guideline retrieval couldn’t complete. Current care is unavailable for this run."
+                ),
             ),
             emergingTreatments=PipelineSection(status=self.registry, scope="Includes international studies", studies=self.trials),
             organizationsInvolved=OrganizationsSection(

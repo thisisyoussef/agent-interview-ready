@@ -103,7 +103,7 @@ def test_workflow_reports_work_at_execution_boundaries_and_skips_saved_steps(mon
 
     def select():
         assert events[-1] == "prepare_trial_search"
-        return SearchArgs(condition="Asthma", population="adult-inclusive"), "default"
+        return SearchArgs(condition="Asthma", population="adult-inclusive"), "empty"
 
     def search(_):
         assert events[-1] == "trial_search"
@@ -142,7 +142,7 @@ def test_missing_guidance_is_explicit_and_other_sections_survive(monkeypatch):
 
     monkeypatch.setattr("briefing.workflow.search_clinical_trials", search)
     monkeypatch.setattr("briefing.workflow.select_search", lambda: (
-        SearchArgs(condition="Asthma", population="adult-inclusive"), "default",
+        SearchArgs(condition="Asthma", population="adult-inclusive"), "failed",
     ))
     brief = build_workflow(MissingIndex(), lambda: None, lambda _: True).invoke({"checkpoint": None})["brief"]
     assert brief.sections.standardOfCare.status == "unavailable"

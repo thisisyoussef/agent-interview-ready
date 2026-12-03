@@ -12,6 +12,10 @@ T = TypeVar("T")
 MAX_ATTEMPTS = 2
 
 
+class EmptySourceResponse(ValueError):
+    """A valid response omitted the output required by the operation."""
+
+
 def failure_code(error: Exception) -> tuple[str, bool]:
     if isinstance(error, httpx.HTTPStatusError):
         status = error.response.status_code
@@ -20,6 +24,8 @@ def failure_code(error: Exception) -> tuple[str, bool]:
         return "timeout", True
     if isinstance(error, httpx.RequestError):
         return "transport_error", True
+    if isinstance(error, EmptySourceResponse):
+        return "empty_response", True
     return "invalid_response", True
 
 

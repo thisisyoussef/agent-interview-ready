@@ -27,12 +27,20 @@ export type Trial = {
 
 export type Organization = { name: string; roles: { trialId: string; role: string }[] };
 
+export const researchOperations = [
+  "queryEmbedding", "guidelineSearch", "toolSelection", "phase3Search",
+  "phase2Search", "registryVersion", "countyEstimate",
+] as const;
+export type ResearchOperation = (typeof researchOperations)[number];
+export type ResearchOutcome = "available" | "empty" | "failed" | "skipped";
+
 export type Brief = {
   generatedAt: string;
   snapshotDate: string;
   care: { text: string; citationId: string } | null;
   trials: Trial[];
   careNote?: string;
+  careStatus?: "available" | "insufficient_evidence" | "unavailable";
   trialScope?: string;
   organizations?: Organization[];
   evidence: Record<string, Evidence>;
@@ -48,13 +56,14 @@ export type Brief = {
     upper95?: number;
     evidence?: Evidence;
   };
-  registry: "live" | "no_matches" | "saved" | "empty" | "outage" | "fallback";
+  registry: "live" | "partial" | "no_matches" | "saved" | "empty" | "outage" | "fallback";
   activity?: {
     tool: string;
     selection: "model" | "default";
     arguments: { condition: string; population: string };
     candidates: number;
     registryProcessedAt: string | null;
+    outcomes?: Partial<Record<ResearchOperation, ResearchOutcome>>;
   };
 };
 export type Scenario = "saved" | "empty" | "outage" | "fallback" | "error";

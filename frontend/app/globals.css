@@ -254,6 +254,8 @@ td time { white-space: nowrap; }
 .activity summary { display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 700; color: var(--violet); }
 .disclosure-icon { margin-left: auto; flex: 0 0 auto; }
 .activity dl, .activity-records { margin-top: 13px; }
+.activity-heading { margin-top: 14px; }
+.call-failed { color: var(--error); }
 .activity-records { display: flex; gap: 6px; flex-wrap: wrap; }
 .evidence-panel {
   position: sticky;

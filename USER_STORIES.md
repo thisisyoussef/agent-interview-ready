@@ -40,8 +40,10 @@ Open checkboxes are implementation acceptance criteria. See the [PRD](PRD.md) an
 > As a strategy analyst, I want to know why a section lacks evidence so I can judge what to use in the meeting.
 
 - **Trace:** PRD §7, PRD §16
-- [ ] Missing guideline coverage, a successful search with zero matches, and a registry outage show distinct messages while supported sections stay visible.
-- [ ] A registry outage shows available saved results with their date and offers retry. If saved results are unavailable, show the outage state.
+- [ ] Insufficient guideline evidence, a guideline retrieval failure, a completed trial search with zero matches, and a registry outage show distinct messages while supported sections stay visible.
+- [ ] If either phase search fails, studies and organization roles from the other search stay visible and the briefing names the failed search.
+- [ ] A registry outage shows available saved results with their date and offers a refresh. If saved results are unavailable, show the outage state.
+- [ ] Research activity shows the outcome of each call, including unavailable and blank responses, with application-default arguments visible when model selection could not supply a validated tool call.
 
 **Actor: Strategy-Analyst · Flow: Stay at population level**
 

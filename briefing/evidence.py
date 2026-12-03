@@ -2,16 +2,16 @@
 
 import hashlib
 import json
+import math
 import os
 from datetime import datetime, timezone
 from uuid import NAMESPACE_URL, uuid5
 
 import httpx
-from pydantic import TypeAdapter
 from qdrant_client import QdrantClient, models
 
 from briefing.contracts import CareClaim, Evidence, EvidenceField
-from briefing.source_http import call_source
+from briefing.source_http import EmptySourceResponse, call_source
 
 GUIDE = (
     "https://www.nhlbi.nih.gov/sites/default/files/publications/"
@@ -81,6 +81,10 @@ def ollama_url() -> str:
     return os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 
 
+class EmbeddingFailed(RuntimeError):
+    pass
+
+
 class GuidelineIndex:
     def __init__(self, client: QdrantClient):
         self.client = client
@@ -91,9 +95,18 @@ class GuidelineIndex:
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         def decode(response: httpx.Response) -> list[list[float]]:
-            vectors = TypeAdapter(list[list[float]]).validate_python(response.json()["embeddings"])
-            if len(vectors) != len(texts) or any(not vector or len(vector) != len(vectors[0]) for vector in vectors):
-                raise ValueError("Invalid embedding count or dimensions")
+            vectors = response.json()["embeddings"]
+            if vectors == [] or vectors == [[] for _ in texts]:
+                raise EmptySourceResponse("Ollama returned no embedding vectors")
+            if (
+                not isinstance(vectors, list) or len(vectors) != len(texts)
+                or any(
+                    not isinstance(vector, list) or not vector or len(vector) != len(vectors[0])
+                    or any(type(value) not in (int, float) or not math.isfinite(value) for value in vector)
+                    for vector in vectors
+                )
+            ):
+                raise ValueError("Invalid embedding response")
             return vectors
 
         return call_source(
@@ -127,11 +140,20 @@ class GuidelineIndex:
         )
 
     def retrieve(self) -> list[Evidence]:
-        vector, = self.embed(["search_query: Adult asthma maintenance and symptom relief, persistent asthma care"])
+        try:
+            vector, = self.embed(["search_query: Adult asthma maintenance and symptom relief, persistent asthma care"])
+        except EmptySourceResponse:
+            raise
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError) as error:
+            raise EmbeddingFailed("Could not embed the guideline query") from error
         response = self.client.query_points(
             self.collection, query=vector, limit=len(self.pack), with_payload=True,
         )
-        entries = [Evidence.model_validate(point.payload) for point in response.points]
-        if not entries:
-            raise RuntimeError("The installed asthma evidence pack is empty")
-        return entries
+        reviewed = {entry.id: entry for entry in self.pack}
+        return [
+            reviewed[source_id]
+            for point in response.points
+            if isinstance(point.payload, dict)
+            and isinstance(source_id := point.payload.get("id"), str)
+            and source_id in reviewed
+        ]

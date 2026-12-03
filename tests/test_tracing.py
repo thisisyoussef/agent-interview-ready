@@ -33,7 +33,7 @@ def test_workflow_trace_records_attempts_without_payloads(trace_client, monkeypa
     index.retrieve.return_value = guideline_pack()
     monkeypatch.setattr(burden.httpx, "get", lambda *args, **kwargs: next(responses))
     monkeypatch.setattr(workflow, "select_search", lambda: (
-        workflow.SearchArgs(condition="Asthma", population="adult-inclusive"), "default",
+        workflow.SearchArgs(condition="Asthma", population="adult-inclusive"), "empty",
     ))
     monkeypatch.setattr(workflow, "search_clinical_trials", lambda _: workflow.RegistryResult(
         trials=[], retrievedAt="2026-12-03T00:00:00Z", mode="live",
@@ -103,3 +103,54 @@ def test_failed_registry_version_does_not_repeat_study_search(monkeypatch):
     assert result.trials == []
     assert result.registryProcessedAt is None
     assert calls == ["/api/v2/studies", "/api/v2/studies", "/api/v2/version", "/api/v2/version"]
+
+
+@pytest.mark.parametrize("phase2_recovers", [True, False])
+def test_phase_retries_and_traces_remain_independent(trace_client, monkeypatch, phase2_recovers):
+    attempts = {"PHASE3": 0, "PHASE2": 0, "version": 0}
+
+    def handle(request):
+        if request.url.path.endswith("/version"):
+            attempts["version"] += 1
+            return httpx.Response(200, json={"dataTimestamp": "2026-12-03"})
+        phase = "PHASE3" if "PHASE3" in request.url.params["filter.advanced"] else "PHASE2"
+        attempts[phase] += 1
+        if phase == "PHASE2" and (attempts[phase] == 1 or not phase2_recovers):
+            return httpx.Response(503, text="private-provider-response")
+        return httpx.Response(200, json={"studies": [{"phase": phase}]})
+
+    def normalize(record):
+        phase = record["phase"].removeprefix("PHASE")
+        return registry.Trial(
+            id=f"NCT0000000{phase}", name=f"Intervention {phase}", phases=[phase], population="Adults",
+            status="Recruiting", date=None, sponsor="Example sponsor", collaborators=[],
+            results="No results posted", locations="Unknown",
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    monkeypatch.setattr(registry.httpx, "Client", lambda **kwargs: client)
+    monkeypatch.setattr(registry, "normalize", normalize)
+    monkeypatch.setattr(workflow, "select_search", lambda: (
+        workflow.SearchArgs(condition="Asthma", population="adult-inclusive"), "available",
+    ))
+    graph = workflow.build_workflow(Mock(retrieve=guideline_pack), lambda: None, lambda _: True)
+    brief = workflow.invoke_workflow(graph, None, trace_client)
+
+    assert attempts == {"PHASE3": 1, "PHASE2": 2, "version": 1}
+    assert brief.registry == ("live" if phase2_recovers else "partial")
+    assert [trial.id for trial in brief.trials] == (
+        ["NCT00000003", "NCT00000002"] if phase2_recovers else ["NCT00000003"]
+    )
+    assert brief.activity.outcomes["phase3Search"] == "available"
+    assert brief.activity.outcomes["phase2Search"] == ("available" if phase2_recovers else "failed")
+    assert "NCT00000003" in brief.evidence
+    assert brief.sections.organizationsInvolved.organizations[0].roles[0].studyId == "NCT00000003"
+
+    starts = [call.kwargs for call in trace_client.create_run.call_args_list]
+    finishes = {call.kwargs["run_id"]: call.kwargs for call in trace_client.update_run.call_args_list}
+    phase2 = [finishes[start["id"]]["outputs"] for start in starts if start["name"] == "clinicaltrials.studies.phase2"]
+    assert [(entry["attempt"], entry["will_retry"]) for entry in phase2] == [(1, True), (2, False)]
+    assert phase2[0]["error_code"] == "http_503"
+    assert phase2[1]["status"] == ("ok" if phase2_recovers else "failed")
+    assert all(start["inputs"] == {} for start in starts)
+    assert "private-provider-response" not in json.dumps(list(finishes.values()), default=str)
