@@ -95,6 +95,7 @@ export type Run = {
   id: string;
   status: "queued" | "running" | "completed" | "failed";
   stage: RunStage | null;
+  estimatedSecondsRemaining: number | null;
   brief: Brief | null;
 };
 

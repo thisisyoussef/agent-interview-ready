@@ -49,6 +49,37 @@ def test_replayed_submission_keeps_one_run_and_requires_same_scope(monkeypatch, 
         assert client.post("/runs", json={**request, "countyFips": "42101"}).status_code == 409
 
 
+def test_run_eta_counts_down_and_reestimates_by_stage(monkeypatch, tmp_path):
+    monkeypatch.setenv("BRIEFING_STATE_DIR", str(tmp_path))
+    now = 1000
+    monkeypatch.setattr("briefing.queue.time.time", lambda: now)
+    queue = RunQueue(tmp_path / "runs.sqlite")
+    with TestClient(app) as client:
+        request = {"condition": "Asthma"}
+        county = client.post("/runs", json={**request, "countyFips": "26163"})
+        now += 1
+        brief = client.post("/runs", json=request)
+        assert county.json()["estimatedSecondsRemaining"] > brief.json()["estimatedSecondsRemaining"]
+        path = county.headers["location"]
+        claim = queue.claim()
+        assert claim.id == county.json()["id"]
+        assert client.get(path).json()["estimatedSecondsRemaining"] is None
+
+        assert queue.record_stage(claim, "prepare_trial_search")
+        starting = client.get(path).json()["estimatedSecondsRemaining"]
+        now += 6
+        assert client.get(path).json()["estimatedSecondsRemaining"] == starting - 6
+        now += 30
+        assert client.get(path).json()["estimatedSecondsRemaining"] == 0
+
+        assert queue.record_stage(claim, "trial_search")
+        response = client.get(path).json()
+        assert response["stage"] == "trial_search"
+        assert 0 < response["estimatedSecondsRemaining"] < starting
+        assert queue.finish(claim, None)
+        assert client.get(path).json()["estimatedSecondsRemaining"] is None
+
+
 def test_hosted_api_requires_token_and_preserves_retries_at_capacity(monkeypatch, tmp_path):
     monkeypatch.setenv("BRIEFING_STATE_DIR", str(tmp_path))
     monkeypatch.setenv("BRIEFING_API_TOKEN", "test-secret")
@@ -65,6 +96,14 @@ def test_hosted_api_requires_token_and_preserves_retries_at_capacity(monkeypatch
             assert client.post("/runs", json={"condition": "asthma"}, headers=headers).status_code == 202
         assert client.post("/runs", json={"condition": "asthma"}, headers=headers).status_code == 429
         assert client.post("/runs", json=request, headers=headers).json() == first.json()
+        queue = RunQueue(tmp_path / "runs.sqlite")
+        claim = queue.claim()
+        assert claim.id == request["requestId"]
+        assert queue.record_stage(claim, "trial_search")
+        replay = client.post("/runs", json=request, headers=headers)
+        assert replay.status_code == 202
+        assert replay.json()["stage"] == "trial_search"
+        assert 0 < replay.json()["estimatedSecondsRemaining"] < first.json()["estimatedSecondsRemaining"]
 
 
 def test_reclaimed_run_reuses_checkpoint_and_rejects_old_worker(monkeypatch, tmp_path):
@@ -79,6 +118,7 @@ def test_reclaimed_run_reuses_checkpoint_and_rejects_old_worker(monkeypatch, tmp
     assert queue.read(run.id).stage == "validate_brief"
     now += 181
     assert queue.read(run.id).stage is None
+    assert queue.read(run.id).estimatedSecondsRemaining is None
     recovered = queue.claim()
     assert recovered.id == run.id
     assert recovered.checkpoint == '{"captured":true}'

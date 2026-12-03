@@ -10,6 +10,7 @@ Open checkboxes are implementation acceptance criteria. See the [PRD](PRD.md) an
 
 - **Trace:** PRD §6, PRD §7
 - [ ] Submitting “Asthma” returns the adult population, briefing date, U.S. care and approvals scope, and a separate trial-search scope.
+- [ ] While a brief generates or refreshes, show the current research phase and an estimated time remaining. Keep the current phase visible if it outlasts the estimate.
 - [ ] The overview has three takeaways, one for each section. If included, “What to watch” has supporting evidence.
 - [ ] A displayed study has phase, registry status, record update date, and a working NCT link. Each displayed organization is deduplicated and linked to the studies that establish its role.
 
