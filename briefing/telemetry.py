@@ -4,6 +4,7 @@ import logging
 import os
 from contextlib import contextmanager
 from contextvars import ContextVar
+from uuid import UUID
 
 from langsmith import Client, RunTree, tracing_context
 
@@ -11,19 +12,29 @@ logger = logging.getLogger(__name__)
 _current_span: ContextVar[RunTree | None] = ContextVar("briefing_span", default=None)
 
 
+class LeaseExpired(RuntimeError):
+    """The queue refused a write from an expired worker claim."""
+
+
 def trace_client() -> Client | None:
     if os.getenv("LANGSMITH_TRACING", "").lower() != "true" or not os.getenv("LANGSMITH_API_KEY"):
         return None
     try:
-        return Client(hide_inputs=True, hide_metadata=True, omit_traced_runtime_info=True,
+        return Client(hide_metadata=True, omit_traced_runtime_info=True,
                       timeout_ms=3000, tracing_mode="langsmith")
     except Exception:
         logger.warning("Could not initialize briefing tracing")
         return None
 
 
+def active_trace_id() -> UUID | None:
+    run = _current_span.get()
+    return run.trace_id if run is not None else None
+
+
 @contextmanager
-def span(name: str, *, run_type: str = "chain", client: Client | None = None):
+def span(name: str, *, inputs: dict | None = None, run_type: str = "chain",
+         client: Client | None = None):
     """Yield a summary to populate. Never serialize state or exceptions."""
     output = {}
     parent = _current_span.get()
@@ -33,9 +44,9 @@ def span(name: str, *, run_type: str = "chain", client: Client | None = None):
 
     try:
         run = (
-            parent.create_child(name=name, run_type=run_type, inputs={})
+            parent.create_child(name=name, run_type=run_type, inputs=inputs or {})
             if parent else RunTree(
-                name=name, run_type=run_type, inputs={}, ls_client=client,
+                name=name, run_type=run_type, inputs=inputs or {}, ls_client=client,
                 project_name=os.getenv("LANGSMITH_PROJECT") or "agent-interview",
             )
         )
@@ -48,9 +59,9 @@ def span(name: str, *, run_type: str = "chain", client: Client | None = None):
     token = _current_span.set(run)
     try:
         yield output
-    except BaseException:
+    except BaseException as error:
         output.setdefault("status", "failed")
-        output.setdefault("error_code", "stage_failed")
+        output.setdefault("error_code", "lease_expired" if isinstance(error, LeaseExpired) else "stage_failed")
         raise
     finally:
         _current_span.reset(token)
@@ -62,8 +73,8 @@ def span(name: str, *, run_type: str = "chain", client: Client | None = None):
 
 
 @contextmanager
-def trace_execution(name: str, client: Client | None):
+def trace_execution(name: str, client: Client | None, *, inputs: dict):
     # Native LangGraph callbacks would capture graph state, payloads and exception text.
     with tracing_context(enabled=False, parent=False):
-        with span(name, client=client) as output:
+        with span(name, client=client, inputs=inputs) as output:
             yield output

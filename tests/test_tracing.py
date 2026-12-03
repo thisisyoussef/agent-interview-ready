@@ -6,6 +6,8 @@ import pytest
 from langsmith import Client
 
 from briefing import burden, registry, source_http, workflow
+from briefing.queue import RunQueue
+from briefing.worker import execute_claim
 from briefing.evidence import guideline_pack
 
 
@@ -45,17 +47,26 @@ def test_workflow_trace_records_attempts_without_payloads(trace_client, monkeypa
     starts = [call.kwargs for call in trace_client.create_run.call_args_list]
     finishes = {call.kwargs["run_id"]: call.kwargs for call in trace_client.update_run.call_args_list}
     assert [start["name"] for start in starts] == [
-        "briefing.workflow", "collect_evidence", "retrieve_guidelines",
-        "cdc.places", "cdc.places", "validate_brief",
+        "briefing.workflow", "collect_evidence", "retrieve_guidelines", "select_trial_tool", "search_trials",
+        "retrieve_county_burden", "cdc.places", "cdc.places", "save_checkpoint", "validate_brief",
     ]
-    assert all(start["inputs"] == {} for start in starts)
-    root, collect, _, first, second, validation = starts
-    assert first["parent_run_id"] == second["parent_run_id"] == collect["id"]
+    root, collect, _, selection, _, county_stage, first, second, _, validation = starts
+    assert first["parent_run_id"] == second["parent_run_id"] == county_stage["id"]
+    assert county_stage["parent_run_id"] == collect["id"]
     assert collect["parent_run_id"] == validation["parent_run_id"] == root["id"]
+    assert collect["inputs"] == {"checkpoint_present": False, "county_requested": True}
+    assert finishes[selection["id"]]["outputs"]["model_outcome"] == "empty"
+    assert finishes[selection["id"]]["outputs"]["selection"] == "default"
+    assert first["inputs"] == {
+        "dataset": "swc5-untb", "measure": "CASTHMA", "estimate_type": "CrdPrv",
+        "attempt": 1, "max_attempts": 2, "timeout_seconds": 8,
+    }
+    assert second["inputs"]["attempt"] == 2
     assert finishes[first["id"]]["error"] == "http_503"
     assert finishes[first["id"]]["outputs"]["will_retry"] is True
+    assert finishes[first["id"]]["outputs"]["retry_delay_ms"] == 250
     assert finishes[second["id"]]["outputs"] == {
-        "attempt": 2, "max_attempts": 2, "http_status": 200, "status": "ok", "will_retry": False,
+        "http_status": 200, "status": "ok", "will_retry": False, "estimate_status": "available",
     }
     assert finishes[root["id"]]["outputs"]["burden_status"] == "available"
     captured = json.dumps([starts, list(finishes.values())], default=str)
@@ -148,9 +159,73 @@ def test_phase_retries_and_traces_remain_independent(trace_client, monkeypatch, 
 
     starts = [call.kwargs for call in trace_client.create_run.call_args_list]
     finishes = {call.kwargs["run_id"]: call.kwargs for call in trace_client.update_run.call_args_list}
-    phase2 = [finishes[start["id"]]["outputs"] for start in starts if start["name"] == "clinicaltrials.studies.phase2"]
-    assert [(entry["attempt"], entry["will_retry"]) for entry in phase2] == [(1, True), (2, False)]
-    assert phase2[0]["error_code"] == "http_503"
-    assert phase2[1]["status"] == ("ok" if phase2_recovers else "failed")
-    assert all(start["inputs"] == {} for start in starts)
-    assert "private-provider-response" not in json.dumps(list(finishes.values()), default=str)
+    phase2 = [
+        (start["inputs"], finishes[start["id"]]["outputs"])
+        for start in starts if start["name"] == "clinicaltrials.studies.phase2"
+    ]
+    assert [(inputs["attempt"], output["will_retry"]) for inputs, output in phase2] == [(1, True), (2, False)]
+    assert phase2[0][1]["error_code"] == "http_503"
+    assert phase2[1][1]["status"] == ("ok" if phase2_recovers else "failed")
+    if phase2_recovers:
+        assert phase2[1][1]["selected_count"] == 1
+    captured = json.dumps([starts, list(finishes.values())], default=str)
+    assert "private-provider-response" not in captured
+    assert "NCT00000003" not in captured
+    assert "Example sponsor" not in captured
+
+
+@pytest.mark.parametrize(
+    ("case", "expected_root", "failed_span", "expected_error"),
+    [
+        ("success", "completed", None, None),
+        ("invalid_checkpoint", "failed", "load_checkpoint", "invalid_checkpoint"),
+        ("lost_publication_lease", "lease_lost", "publish_run", "lease_expired"),
+        ("invalid_brief", "failed", "validate_brief", "invalid_brief"),
+    ],
+)
+def test_worker_traces_checkpoint_validation_and_publication(
+    tmp_path, trace_client, monkeypatch, case, expected_root, failed_span, expected_error,
+):
+    queue = RunQueue(tmp_path / "runs.sqlite")
+    queued = queue.enqueue()
+    claim = queue.claim()
+    checkpoint = workflow.Checkpoint(
+        guideline=guideline_pack(),
+        registry=workflow.RegistryResult(trials=[], retrievedAt="2026-12-03T00:00:00Z", mode="live"),
+        arguments=workflow.SearchArgs(condition="Asthma", population="adult-inclusive"),
+        selection="default",
+    )
+    if case == "invalid_checkpoint":
+        payload = "private broken checkpoint"
+    else:
+        payload = checkpoint.model_dump_json()
+    assert queue.save_checkpoint(claim, payload)
+    with queue.connection() as db:
+        db.execute("UPDATE runs SET lease = 0")
+    claim = queue.claim()
+    if case == "lost_publication_lease":
+        monkeypatch.setattr(queue, "finish", lambda *_: False)
+    if case == "invalid_brief":
+        approval, fda = workflow.approval_evidence()
+        approval.citationId = "private invalid citation"
+        monkeypatch.setattr(workflow, "approval_evidence", lambda *_: (approval, fda))
+
+    execute_claim(queue, claim, {"asthma": Mock()}, trace_client)
+    starts = {call.kwargs["name"]: call.kwargs for call in trace_client.create_run.call_args_list}
+    finishes = {call.kwargs["run_id"]: call.kwargs for call in trace_client.update_run.call_args_list}
+    root = starts["briefing.worker_run"]
+    assert root["inputs"]["checkpoint_present"] is True
+    assert root["inputs"]["lease_attempt"] == 2
+    assert finishes[root["id"]]["outputs"]["publication_status"] == expected_root
+    if case != "invalid_checkpoint":
+        assert starts["briefing.workflow"]["parent_run_id"] == root["id"]
+        assert finishes[starts["collect_evidence"]["id"]]["outputs"]["reused_checkpoint"] is True
+        assert "retrieve_guidelines" not in starts
+    if failed_span:
+        assert finishes[starts[failed_span]["id"]]["error"] == expected_error
+    assert queue.read(queued.id).status == ("running" if case == "lost_publication_lease" else expected_root)
+    captured = json.dumps([starts, list(finishes.values())], default=str)
+    assert queued.id not in captured
+    assert claim.token not in captured
+    assert "private broken checkpoint" not in captured
+    assert "private invalid citation" not in captured

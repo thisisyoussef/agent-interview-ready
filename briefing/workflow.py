@@ -16,9 +16,10 @@ from briefing.contracts import (
 from briefing.evidence import EmbeddingFailed, GuidelineIndex, approval_evidence, ollama_url
 from briefing.registry import search_clinical_trials, study_evidence
 from briefing.source_http import EmptySourceResponse, call_source
-from briefing.telemetry import span, trace_execution
+from briefing.telemetry import LeaseExpired, span, trace_execution
 
 TOOL = "search_clinical_trials"
+SNAPSHOT_MAX_AGE = timedelta(days=7)
 
 
 class Checkpoint(BaseModel):
@@ -39,22 +40,31 @@ class State(TypedDict, total=False):
 def select_search(profile: ConditionProfile = PROFILES["asthma"]) -> tuple[SearchArgs, OperationOutcome]:
     arguments = SearchArgs(condition=profile.registry_query, population="adult-inclusive")
 
-    def decode(response: httpx.Response) -> SearchArgs:
-        calls = response.json()["message"].get("tool_calls", [])
+    model = os.getenv("BRIEFING_TOOL_MODEL", "qwen3:4b")
+    timeout = 35
+
+    def decode(response: httpx.Response) -> tuple[SearchArgs, dict[str, int]]:
+        payload = response.json()
+        calls = payload["message"].get("tool_calls", [])
         if calls == [] or calls is None:
             raise EmptySourceResponse("No trial search tool call")
         if not isinstance(calls, list) or len(calls) != 1 or calls[0]["function"]["name"] != TOOL:
             raise ValueError("Expected one trial search tool call")
-        requested = SearchArgs.model_validate(calls[0]["function"]["arguments"])
-        if requested != arguments:
+        validated = SearchArgs.model_validate(calls[0]["function"]["arguments"])
+        if validated != arguments:
             raise ValueError("Trial search arguments differ from the confirmed condition scope")
-        return requested
+        usage = {}
+        for source, field in (("prompt_eval_count", "input_tokens"), ("eval_count", "output_tokens")):
+            value = payload.get(source)
+            if type(value) is int and value >= 0:
+                usage[field] = value
+        return validated, usage
 
     try:
-        return call_source(
+        (validated, _usage) = call_source(
             "ollama.chat",
-            lambda: httpx.post(f"{ollama_url()}/api/chat", timeout=35, json={
-                "model": os.getenv("BRIEFING_TOOL_MODEL", "qwen3:4b"),
+            lambda: httpx.post(f"{ollama_url()}/api/chat", timeout=timeout, json={
+                "model": model,
                 "stream": False,
                 "think": True,
                 "options": {"temperature": 0, "num_predict": 512, "num_ctx": 2048},
@@ -76,7 +86,11 @@ def select_search(profile: ConditionProfile = PROFILES["asthma"]) -> tuple[Searc
                 }}],
             }),
             decode,
-        ), "available"
+            timeout_seconds=timeout,
+            inputs={"model": model, "tool": TOOL},
+            summarize=lambda result: {"arguments_valid": True, **result[1]},
+        )
+        return validated, "available"
     except EmptySourceResponse:
         return arguments, "empty"
     except (httpx.HTTPError, httpx.InvalidURL, ValueError):
@@ -91,64 +105,98 @@ def build_workflow(index: GuidelineIndex | None, saved: Callable[[], RegistryRes
 
     def begin(stage: RunStage):
         if record_stage is not None and not record_stage(stage):
-            raise RuntimeError("Run lease expired before the next stage")
+            raise LeaseExpired("Run lease expired before the next stage")
 
     def collect(state: State):
         if checkpoint := state.get("checkpoint"):
             if checkpoint.scope != scope:
                 raise ValueError("Saved checkpoint scope does not match the queued briefing")
             return {}
-        begin("guidelines")
         outcomes: dict[Operation, OperationOutcome] = {}
         guideline = []
-        try:
-            with span("retrieve_guidelines") as output:
-                guideline = index.retrieve() if index else []
-                output.update(status="ok", guideline_count=len(guideline))
-        except EmptySourceResponse:
-            outcomes.update(queryEmbedding="empty", guidelineSearch="skipped")
-        except EmbeddingFailed:
-            outcomes.update(queryEmbedding="failed", guidelineSearch="skipped")
-        except (KeyError, ValueError, RuntimeError, TypeError):
-            outcomes.update(queryEmbedding="available", guidelineSearch="failed")
-        else:
-            if index is None:
-                outcomes.update(queryEmbedding="skipped", guidelineSearch="skipped")
+        with span("retrieve_guidelines", inputs={"store": "qdrant_local", "index_configured": index is not None}) as output:
+            begin("guidelines")
+            try:
+                guideline = index.retrieve() if index is not None else []
+            except EmptySourceResponse:
+                outcomes.update(queryEmbedding="empty", guidelineSearch="skipped")
+            except EmbeddingFailed:
+                outcomes.update(queryEmbedding="failed", guidelineSearch="skipped")
+            except (KeyError, ValueError, RuntimeError, TypeError):
+                outcomes.update(queryEmbedding="available", guidelineSearch="failed")
             else:
-                outcomes.update(queryEmbedding="available", guidelineSearch="available" if guideline else "empty")
-
-        begin("prepare_trial_search")
-        arguments, tool_outcome = select_search(profile)
-        outcomes["toolSelection"] = tool_outcome
-        begin("trial_search")
-        try:
-            registry = search_clinical_trials(arguments, profile)
-        except httpx.HTTPError:
-            registry = RegistryResult(
-                trials=[], retrievedAt=datetime.now(timezone.utc), mode="unavailable",
-                outcomes={"phase3Search": "failed", "phase2Search": "failed", "registryVersion": "skipped"},
+                if index is None:
+                    outcomes.update(queryEmbedding="skipped", guidelineSearch="skipped")
+                else:
+                    outcomes.update(queryEmbedding="available", guidelineSearch="available" if guideline else "empty")
+            output.update(
+                status="ok" if outcomes["guidelineSearch"] in {"available", "empty"} or index is None else "failed",
+                embedding_outcome=outcomes["queryEmbedding"], search_outcome=outcomes["guidelineSearch"],
+                guideline_count=len(guideline),
             )
-        if profile.include_unphased and registry.mode == "unavailable":
-            registry.outcomes.setdefault("unphasedSearch", "skipped")
-        outcomes.update(registry.outcomes)
-        if registry.mode == "unavailable":
-            previous = saved()
-            if previous and datetime.now(timezone.utc) - previous.retrievedAt <= timedelta(days=7):
-                registry = previous.model_copy(update={"mode": "saved", "outcomes": registry.outcomes})
+            if output["status"] == "failed":
+                output["error_code"] = (
+                    "index_query_failed" if outcomes["queryEmbedding"] == "available" else "embedding_unavailable"
+                )
 
-        if county_fips:
-            begin("community_burden")
-        burden = county_burden(county_fips, profile.burden_measure)
-        outcomes["countyEstimate"] = {
-            "available": "available", "no_coverage": "empty", "unavailable": "failed", "not_requested": "skipped",
-        }[burden.status]
+        with span("select_trial_tool", inputs={"offered_tool": TOOL}) as output:
+            begin("prepare_trial_search")
+            arguments, tool_outcome = select_search(profile)
+            selection = "model" if tool_outcome == "available" else "default"
+            output.update(
+                status="ok", model_outcome=tool_outcome, selection=selection,
+                validated_arguments={"condition": arguments.condition, "population": arguments.population},
+            )
+        outcomes["toolSelection"] = tool_outcome
+        with span("search_trials", inputs={
+            "condition": arguments.condition, "population": arguments.population,
+            "snapshot_max_age_days": SNAPSHOT_MAX_AGE.days,
+        }) as output:
+            begin("trial_search")
+            try:
+                registry = search_clinical_trials(arguments, profile)
+            except httpx.HTTPError:
+                registry = RegistryResult(
+                    trials=[], retrievedAt=datetime.now(timezone.utc), mode="unavailable",
+                    outcomes={"phase3Search": "failed", "phase2Search": "failed", "registryVersion": "skipped"},
+                )
+            if profile.include_unphased and registry.mode == "unavailable":
+                registry.outcomes.setdefault("unphasedSearch", "skipped")
+            outcomes.update(registry.outcomes)
+            snapshot = "not_needed"
+            output["live_candidate_count"] = registry.candidates
+            if registry.mode == "unavailable":
+                previous = saved()
+                snapshot = "missing"
+                if previous:
+                    age = datetime.now(timezone.utc) - previous.retrievedAt
+                    output["snapshot_age_hours"] = round(age.total_seconds() / 3600, 1)
+                    snapshot = "expired"
+                    if age <= SNAPSHOT_MAX_AGE:
+                        registry = previous.model_copy(update={"mode": "saved", "outcomes": registry.outcomes})
+                        snapshot = "used"
+            output.update(
+                status="ok", registry_mode=registry.mode, operation_outcomes=registry.outcomes,
+                snapshot_decision=snapshot, study_count=len(registry.trials),
+            )
+
+        with span("retrieve_county_burden", inputs={"requested": bool(county_fips), "measure_configured": profile.burden_measure is not None}) as output:
+            if county_fips:
+                begin("community_burden")
+            burden = county_burden(county_fips, profile.burden_measure)
+            outcomes["countyEstimate"] = {
+                "available": "available", "no_coverage": "empty", "unavailable": "failed", "not_requested": "skipped",
+            }[burden.status]
+            output.update(status="ok", burden_status=burden.status)
         checkpoint = Checkpoint(
             scope=scope, guideline=guideline, registry=registry, arguments=arguments,
-            selection="model" if tool_outcome == "available" else "default",
+            selection=selection,
             burden=burden, outcomes=outcomes,
         )
-        if not persist(checkpoint.model_dump_json()):
-            raise RuntimeError("Run lease expired before evidence could be saved")
+        with span("save_checkpoint", inputs={"registry_mode": registry.mode}) as output:
+            if not persist(checkpoint.model_dump_json()):
+                raise LeaseExpired("Run lease expired before evidence could be saved")
+            output.update(status="ok", persisted=True)
         return {"checkpoint": checkpoint}
 
     def compose(state: State):
@@ -192,23 +240,31 @@ def build_workflow(index: GuidelineIndex | None, saved: Callable[[], RegistryRes
         )}
 
     def collect_node(state: State):
-        with span("collect_evidence") as output:
+        with span("collect_evidence", inputs={
+            "checkpoint_present": state.get("checkpoint") is not None,
+            "county_requested": bool(county_fips),
+        }) as output:
             updates = collect(state)
             checkpoint = updates.get("checkpoint") or state["checkpoint"]
             output.update(
                 status="ok", reused_checkpoint=not updates, tool_selection=checkpoint.selection,
                 guideline_count=len(checkpoint.guideline), registry_mode=checkpoint.registry.mode,
                 study_count=len(checkpoint.registry.trials), candidate_count=checkpoint.registry.candidates,
-                burden_status=checkpoint.burden.status,
+                burden_status=checkpoint.burden.status, operation_outcomes=checkpoint.outcomes,
             )
             return updates
 
     def validate_node(state: State):
-        with span("validate_brief") as output:
+        checkpoint = state["checkpoint"]
+        assert checkpoint is not None
+        with span("validate_brief", inputs={
+            "guideline_count": len(checkpoint.guideline), "study_count": len(checkpoint.registry.trials),
+            "registry_mode": checkpoint.registry.mode, "county_evidence_present": checkpoint.burden.evidence is not None,
+        }) as output:
             try:
                 updates = compose(state)
-            except ValidationError:
-                output.update(status="failed", error_code="invalid_brief")
+            except ValidationError as error:
+                output.update(status="failed", error_code="invalid_brief", validation_error_count=error.error_count())
                 raise
             brief = updates["brief"]
             output.update(status="ok", citations_valid=True, evidence_count=len(brief.evidence))
@@ -224,11 +280,14 @@ def build_workflow(index: GuidelineIndex | None, saved: Callable[[], RegistryRes
 
 
 def invoke_workflow(graph, checkpoint: Checkpoint | None, client: Client | None = None) -> Brief:
-    with trace_execution("briefing.workflow", client) as output:
+    with trace_execution("briefing.workflow", client, inputs={
+        "checkpoint_present": checkpoint is not None,
+    }) as output:
         brief = graph.invoke({"checkpoint": checkpoint})["brief"]
         output.update(
             status="ok", registry_status=brief.registry, study_count=len(brief.trials),
             care_claim_count=int(brief.care is not None) + len(brief.additionalCare),
             evidence_count=len(brief.evidence), burden_status=brief.burden.status,
+            tool_selection=brief.activity.selection, operation_outcomes=brief.activity.outcomes,
         )
         return brief

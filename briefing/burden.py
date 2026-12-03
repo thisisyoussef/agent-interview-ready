@@ -19,13 +19,17 @@ def county_burden(fips: str | None, measure: str | None = "CASTHMA") -> Burden:
         return Burden(status="not_requested", reason="Provide a county FIPS code to include CDC PLACES estimates.")
     if measure not in MEASURES:
         return Burden(status="no_coverage", fips=fips, reason="No county measure is configured for this condition.")
+    timeout = 8
     try:
         return call_source(
             "cdc.places",
-            lambda: httpx.get(DATASET, timeout=8, params={
+            lambda: httpx.get(DATASET, timeout=timeout, params={
                 "locationid": fips, "measureid": measure, "datavaluetypeid": "CrdPrv", "$limit": 2,
             }),
             lambda response: decode_burden(response, fips, measure),
+            timeout_seconds=timeout,
+            inputs={"dataset": "swc5-untb", "measure": measure, "estimate_type": "CrdPrv"},
+            summarize=lambda result: {"estimate_status": result.status},
         )
     except (httpx.HTTPError, KeyError, TypeError, ValueError):
         return Burden(status="unavailable", fips=fips, reason="The CDC PLACES estimate could not be retrieved.")
