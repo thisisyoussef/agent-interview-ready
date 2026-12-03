@@ -1,7 +1,25 @@
 import { z } from "zod";
-import type { Run } from "./briefing";
+import { asthmaScope, type Run } from "./briefing";
 
 export const runId = z.uuid();
+export const scopeContract = z.object({
+  conditionId: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
+  condition: z.string(),
+  population: z.literal("Adults 18+"),
+  careJurisdiction: z.literal("US"),
+  approvalJurisdiction: z.literal("US"),
+  trialGeography: z.literal("international"),
+  registryPolicyVersion: z.string(),
+  evidencePackVersion: z.string().nullable(),
+});
+export const resolutionContract = z.object({
+  status: z.enum(["matched", "needs_confirmation", "unresolved"]),
+  options: z.array(z.object({
+    scope: scopeContract,
+    coverage: z.enum(["pilot", "registry_only"]),
+    countyBurden: z.boolean(),
+  })),
+});
 const timestamp = z.iso.datetime({ offset: true });
 const source = z.object({
   id: z.string(),
@@ -26,6 +44,7 @@ const trial = z.object({
   collaborators: z.array(z.string()),
   results: z.string(),
   locations: z.string(),
+  phaseNotApplicable: z.boolean().optional(),
 });
 const sectionContract = z.object({
   standardOfCare: z.object({
@@ -45,7 +64,7 @@ const sectionContract = z.object({
       roles: z.array(z.object({ studyId: z.string(), role: z.enum(["Lead sponsor", "Collaborator"]) })),
     })),
   }),
-  regulatoryEvidence: claim,
+  regulatoryEvidence: claim.nullable(),
   populationBurden: z.discriminatedUnion("status", [
     z.object({
       status: z.literal("available"),
@@ -66,6 +85,7 @@ const run = z.object({
   id: runId,
   status: z.enum(["queued", "running", "completed", "failed"]),
   brief: z.object({
+    scope: scopeContract.default(asthmaScope),
     generatedAt: timestamp,
     snapshotDate: timestamp,
     sections: sectionContract,
@@ -93,13 +113,14 @@ export function parseRun(payload: unknown): Run {
   }
   for (const entry of standardOfCare.claims) expectSource(entry.citationId, "Guideline evidence");
   for (const study of emergingTreatments.studies) expectSource(study.id, "Study record evidence");
-  expectSource(regulatoryEvidence.citationId, "FDA evidence");
+  if (regulatoryEvidence) expectSource(regulatoryEvidence.citationId, "FDA evidence");
   if (populationBurden.status === "available") expectSource(populationBurden.evidence.id, "CDC evidence");
 
   return {
     id,
     status,
     brief: {
+      scope: brief.scope,
       generatedAt: brief.generatedAt,
       snapshotDate: brief.snapshotDate,
       care: standardOfCare.claims[0] ?? null,

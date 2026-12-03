@@ -1,4 +1,4 @@
-import { displayDate, type Brief, type Evidence, type Trial } from "./briefing";
+import { asthmaScope, displayDate, type Brief, type Evidence, type Trial } from "./briefing";
 
 const retrievedAt = "2026-12-03T21:52:49Z";
 const guidelineId = "nhlbi-2020-steps-3-4";
@@ -64,6 +64,7 @@ export function readEvidencePacket(registry: Brief["registry"]): Brief {
   const sources = [guideline, ...visible.map(studyEvidence)];
   if (visible.some(trial => trial.approvalId === approval.id)) sources.push(approval);
   return {
+    scope: asthmaScope,
     generatedAt: new Date().toISOString(),
     snapshotDate: retrievedAt,
     registry,

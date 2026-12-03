@@ -9,14 +9,14 @@ from uuid import NAMESPACE_URL, uuid5
 import httpx
 from qdrant_client import QdrantClient, models
 
-from briefing.contracts import CareClaim, Evidence, EvidenceField
+from briefing.contracts import ASTHMA_SCOPE, CareClaim, ConditionScope, Evidence, EvidenceField
+from briefing.pilot_evidence import PILOT_GUIDELINES, pilot_approval
 
 GUIDE = (
     "https://www.nhlbi.nih.gov/sites/default/files/publications/"
     "Asthma%20Clinicians%20Guide%20508_02-03-21.pdf"
 )
 FDA_URL = "https://www.fda.gov/drugs/drug-trials-snapshots/drug-trials-snapshots-exdensur"
-FDA_INTERVENTIONS = {"depemokimab", "depemokimab-ulaa", "exdensur", "gsk3511294"}
 REVIEWED_AT = datetime(2026, 12, 3, 22, 0, tzinfo=timezone.utc)
 
 GUIDELINE_ENTRIES = [
@@ -38,7 +38,9 @@ GUIDELINE_ENTRIES = [
 ]
 
 
-def guideline_pack() -> list[Evidence]:
+def guideline_pack(condition_id: str = "asthma") -> list[Evidence]:
+    if condition_id != "asthma":
+        return list(PILOT_GUIDELINES.get(condition_id, ()))
     return [
         Evidence(
             id=source_id, kind="Guideline evidence",
@@ -56,7 +58,9 @@ def guideline_pack() -> list[Evidence]:
     ]
 
 
-def approval_evidence() -> tuple[CareClaim, Evidence]:
+def approval_evidence(condition_id: str = "asthma") -> tuple[CareClaim, Evidence] | None:
+    if condition_id != "asthma":
+        return pilot_approval(condition_id)
     text = (
         "The FDA approved Exdensur (depemokimab-ulaa) as add-on maintenance "
         "treatment for severe asthma with an eosinophilic phenotype in people "
@@ -80,12 +84,14 @@ def ollama_url() -> str:
 
 
 class GuidelineIndex:
-    def __init__(self, client: QdrantClient):
+    def __init__(self, client: QdrantClient, scope: ConditionScope = ASTHMA_SCOPE):
         self.client = client
         self.model = os.getenv("BRIEFING_EMBEDDING_MODEL", "nomic-embed-text")
-        self.pack = guideline_pack()
+        self.scope = scope
+        self.pack = guideline_pack(scope.conditionId)
+        prefix = "adult_asthma_" if scope == ASTHMA_SCOPE else f"{scope.conditionId}_"
         contents = json.dumps([self.model, [entry.model_dump(mode="json") for entry in self.pack]])
-        self.collection = "adult_asthma_" + hashlib.sha256(contents.encode()).hexdigest()[:16]
+        self.collection = prefix + hashlib.sha256(contents.encode()).hexdigest()[:16]
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         response = httpx.post(
@@ -102,7 +108,7 @@ class GuidelineIndex:
                 return
             self.client.delete_collection(self.collection)
         vectors = self.embed([
-            "search_document: Adult asthma. " + " ".join(field.value for field in entry.fields)
+            f"search_document: {self.scope.condition}. " + " ".join(field.value for field in entry.fields)
             for entry in self.pack
         ])
         self.client.create_collection(
@@ -119,7 +125,11 @@ class GuidelineIndex:
         )
 
     def retrieve(self) -> list[Evidence]:
-        vector, = self.embed(["search_query: Adult asthma maintenance and symptom relief, persistent asthma care"])
+        query = (
+            "Adult asthma maintenance and symptom relief, persistent asthma care"
+            if self.scope == ASTHMA_SCOPE else f"{self.scope.condition} adult management and standard of care"
+        )
+        vector, = self.embed([f"search_query: {query}"])
         response = self.client.query_points(
             self.collection, query=vector, limit=len(self.pack), with_payload=True,
         )

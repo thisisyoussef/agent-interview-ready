@@ -49,13 +49,13 @@ def test_missing_guidance_is_explicit_and_other_sections_survive(monkeypatch):
         def retrieve(self):
             raise RuntimeError("index unavailable")
 
-    def search(_):
+    def search(_arguments, _profile):
         return RegistryResult(
             trials=[], retrievedAt=datetime.now(timezone.utc), mode="live", candidates=2,
         )
 
     monkeypatch.setattr("briefing.workflow.search_clinical_trials", search)
-    monkeypatch.setattr("briefing.workflow.select_search", lambda: (
+    monkeypatch.setattr("briefing.workflow.select_search", lambda _profile: (
         SearchArgs(condition="Asthma", population="adult-inclusive"), "default",
     ))
     brief = build_workflow(MissingIndex(), lambda: None, lambda _: True).invoke({"checkpoint": None})["brief"]

@@ -37,12 +37,50 @@ class Trial(BaseModel):
     collaborators: list[str]
     results: str
     locations: str
+    phaseNotApplicable: bool = False
+
+
+class ConditionScope(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    conditionId: str
+    condition: str
+    population: Literal["Adults 18+"] = "Adults 18+"
+    careJurisdiction: Literal["US"] = "US"
+    approvalJurisdiction: Literal["US"] = "US"
+    trialGeography: Literal["international"] = "international"
+    registryPolicyVersion: str
+    evidencePackVersion: str | None = None
+
+    @property
+    def registry_key(self) -> str:
+        return "|".join((
+            self.conditionId, self.population, self.careJurisdiction, self.approvalJurisdiction,
+            self.trialGeography, self.registryPolicyVersion,
+        ))
+
+
+ASTHMA_SCOPE = ConditionScope(
+    conditionId="asthma", condition="Adult asthma",
+    registryPolicyVersion="adult-asthma-1", evidencePackVersion="nhlbi-2020-fda-1",
+)
+
+
+class ConditionOption(BaseModel):
+    scope: ConditionScope
+    coverage: Literal["pilot", "registry_only"]
+    countyBurden: bool
+
+
+class ConditionResolution(BaseModel):
+    status: Literal["matched", "needs_confirmation", "unresolved"]
+    options: list[ConditionOption]
 
 
 class SearchArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    condition: Literal["Asthma"]
+    condition: str = Field(min_length=1, max_length=240)
     population: Literal["adult-inclusive"]
 
 
@@ -105,19 +143,21 @@ class Sections(BaseModel):
     standardOfCare: CareSection
     emergingTreatments: PipelineSection
     organizationsInvolved: OrganizationsSection
-    regulatoryEvidence: CareClaim
+    regulatoryEvidence: CareClaim | None
     populationBurden: Burden
 
 
 class Brief(BaseModel):
-    condition: Literal["Adult asthma"] = "Adult asthma"
+    condition: str = "Adult asthma"
+    scope: ConditionScope = ASTHMA_SCOPE
+    careNote: str | None = None
     population: Literal["Adults 18+"] = "Adults 18+"
     careJurisdiction: Literal["US"] = "US"
     generatedAt: datetime
     snapshotDate: datetime
     care: CareClaim | None
     additionalCare: list[CareClaim]
-    approval: CareClaim
+    approval: CareClaim | None = None
     trials: list[Trial]
     evidence: dict[str, Evidence]
     registry: Literal["live", "no_matches", "outage", "fallback"]
@@ -142,7 +182,7 @@ class Brief(BaseModel):
         return Sections(
             standardOfCare=CareSection(
                 status="available" if claims else "unavailable", claims=claims,
-                note="The NHLBI pack covers selected topics." if claims else "Guideline evidence is unavailable for this run.",
+                note=self.careNote or ("The NHLBI pack covers selected topics." if claims else "Guideline evidence is unavailable for this run."),
             ),
             emergingTreatments=PipelineSection(status=self.registry, scope="Includes international studies", studies=self.trials),
             organizationsInvolved=OrganizationsSection(
@@ -155,6 +195,11 @@ class Brief(BaseModel):
 
     @model_validator(mode="after")
     def validate_citations(self):
+        if (self.condition, self.population, self.careJurisdiction) != (
+            self.scope.condition, self.scope.population, self.scope.careJurisdiction
+        ):
+            raise ValueError("Briefing metadata does not match its condition scope")
+
         def require(evidence_id: str, kind: str):
             source = self.evidence.get(evidence_id)
             if source is None or source.id != evidence_id or source.kind != kind:
@@ -162,7 +207,8 @@ class Brief(BaseModel):
 
         for claim in ([self.care] if self.care else []) + self.additionalCare:
             require(claim.citationId, "Guideline evidence")
-        require(self.approval.citationId, "FDA evidence")
+        if self.approval:
+            require(self.approval.citationId, "FDA evidence")
         for trial in self.trials:
             require(trial.id, "Study record evidence")
         if self.burden.evidence:
@@ -171,7 +217,14 @@ class Brief(BaseModel):
 
 
 class RunRequest(BaseModel):
-    condition: str = Field(min_length=1, max_length=180)
+    model_config = ConfigDict(extra="forbid")
+
+    condition: str | None = Field(default=None, min_length=1, max_length=180)
+    conditionId: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9-]{0,63}$")
+    population: Literal["Adults 18+"] = "Adults 18+"
+    careJurisdiction: Literal["US"] = "US"
+    approvalJurisdiction: Literal["US"] = "US"
+    trialGeography: Literal["international"] = "international"
     countyFips: str | None = Field(default=None, pattern=r"^[0-9]{5}$")
 
 

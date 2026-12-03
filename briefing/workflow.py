@@ -7,7 +7,8 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, ValidationError
 
 from briefing.burden import county_burden
-from briefing.contracts import Brief, Burden, CareClaim, Evidence, RegistryResult, ResearchActivity, SearchArgs
+from briefing.conditions import PROFILES, ConditionProfile
+from briefing.contracts import ASTHMA_SCOPE, Brief, Burden, CareClaim, ConditionScope, Evidence, RegistryResult, ResearchActivity, SearchArgs
 from briefing.evidence import GuidelineIndex, approval_evidence, ollama_url
 from briefing.registry import search_clinical_trials, study_evidence
 
@@ -15,6 +16,7 @@ TOOL = "search_clinical_trials"
 
 
 class Checkpoint(BaseModel):
+    scope: ConditionScope = ASTHMA_SCOPE
     guideline: list[Evidence]
     registry: RegistryResult
     arguments: SearchArgs
@@ -27,8 +29,8 @@ class State(TypedDict, total=False):
     brief: Brief
 
 
-def select_search() -> tuple[SearchArgs, Literal["model", "default"]]:
-    arguments = SearchArgs(condition="Asthma", population="adult-inclusive")
+def select_search(profile: ConditionProfile) -> tuple[SearchArgs, Literal["model", "default"]]:
+    arguments = SearchArgs(condition=profile.registry_query, population="adult-inclusive")
     try:
         response = httpx.post(f"{ollama_url()}/api/chat", timeout=35, json={
             "model": os.getenv("BRIEFING_TOOL_MODEL", "qwen3:4b"),
@@ -37,11 +39,11 @@ def select_search() -> tuple[SearchArgs, Literal["model", "default"]]:
             "options": {"temperature": 0, "num_predict": 512, "num_ctx": 2048},
             "messages": [
                 {"role": "user", "content":
-                    "Call the provided tool to find adult asthma treatments and sponsors. /no_think"},
+                    f"Call the provided tool to find treatments and sponsors for {profile.scope.condition}. /no_think"},
             ],
             "tools": [{"type": "function", "function": {
                 "name": TOOL,
-                "description": "Search trial records for Asthma with population adult-inclusive",
+                "description": f"Search trial records for {profile.scope.condition} in adult-inclusive trials",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -55,24 +57,31 @@ def select_search() -> tuple[SearchArgs, Literal["model", "default"]]:
         response.raise_for_status()
         calls = response.json()["message"].get("tool_calls", [])
         if len(calls) == 1 and calls[0]["function"]["name"] == TOOL:
-            return SearchArgs.model_validate(calls[0]["function"]["arguments"]), "model"
+            requested = SearchArgs.model_validate(calls[0]["function"]["arguments"])
+            if requested == arguments:
+                return requested, "model"
     except (httpx.HTTPError, KeyError, TypeError, ValueError):
         pass
     return arguments, "default"
 
 
-def build_workflow(index: GuidelineIndex, saved: Callable[[], RegistryResult | None],
-                   persist: Callable[[str], bool], county_fips: str | None = None):
+def build_workflow(index: GuidelineIndex | None, saved: Callable[[], RegistryResult | None],
+                   persist: Callable[[str], bool], county_fips: str | None = None,
+                   profile: ConditionProfile = PROFILES["asthma"]):
+    scope = profile.scope
     def collect(state: State):
-        if state.get("checkpoint"):
+        checkpoint = state.get("checkpoint")
+        if checkpoint:
+            if checkpoint.scope != scope:
+                raise ValueError("Saved checkpoint scope does not match the queued briefing")
             return {}
         try:
-            guideline = index.retrieve()
+            guideline = index.retrieve() if index else []
         except (httpx.HTTPError, KeyError, ValueError, RuntimeError):
             guideline = []
-        arguments, selection = select_search()
+        arguments, selection = select_search(profile)
         try:
-            registry = search_clinical_trials(arguments)
+            registry = search_clinical_trials(arguments, profile)
         except (httpx.HTTPError, KeyError, TypeError, ValueError, ValidationError):
             previous = saved()
             now = datetime.now(timezone.utc)
@@ -82,8 +91,8 @@ def build_workflow(index: GuidelineIndex, saved: Callable[[], RegistryResult | N
                 else RegistryResult(trials=[], retrievedAt=now, mode="unavailable")
             )
         checkpoint = Checkpoint(
-            guideline=guideline, registry=registry, arguments=arguments, selection=selection,
-            burden=county_burden(county_fips),
+            scope=scope, guideline=guideline, registry=registry, arguments=arguments, selection=selection,
+            burden=county_burden(county_fips, profile.burden_measure),
         )
         if not persist(checkpoint.model_dump_json()):
             raise RuntimeError("Run lease expired before evidence could be saved")
@@ -93,13 +102,15 @@ def build_workflow(index: GuidelineIndex, saved: Callable[[], RegistryResult | N
         checkpoint = state["checkpoint"]
         assert checkpoint is not None
         registry = checkpoint.registry
-        approval, fda = approval_evidence()
+        approval, fda = approval_evidence(scope.conditionId) or (None, None)
         care = [
             CareClaim(text=next(field.value for field in source.fields if field.label == "Reviewed summary"),
                       citationId=source.id)
             for source in checkpoint.guideline
         ]
-        sources = [*checkpoint.guideline, fda, *(study_evidence(trial, registry) for trial in registry.trials)]
+        sources = [*checkpoint.guideline, *(study_evidence(trial, registry) for trial in registry.trials)]
+        if fda:
+            sources.append(fda)
         if checkpoint.burden.evidence:
             sources.append(checkpoint.burden.evidence)
         match registry.mode:
@@ -109,7 +120,13 @@ def build_workflow(index: GuidelineIndex, saved: Callable[[], RegistryResult | N
                 status = "outage"
             case _:
                 status = "live" if registry.trials else "no_matches"
+        care_note = (
+            "This brief covers selected guideline topics." if care
+            else "Guideline evidence is unavailable for this run." if scope.evidencePackVersion
+            else "No reviewed guideline is available for this condition and population."
+        )
         return {"brief": Brief(
+            condition=scope.condition, scope=scope, careNote=care_note,
             generatedAt=datetime.now(timezone.utc), snapshotDate=registry.retrievedAt,
             care=care[0] if care else None, additionalCare=care[1:], approval=approval, trials=registry.trials,
             burden=checkpoint.burden,

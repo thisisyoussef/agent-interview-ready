@@ -4,6 +4,7 @@ import time
 
 from qdrant_client import QdrantClient
 
+from briefing.conditions import PROFILES
 from briefing.evidence import GuidelineIndex
 from briefing.queue import RunQueue, state_dir
 from briefing.workflow import Checkpoint, build_workflow
@@ -21,14 +22,19 @@ def main():
     directory.mkdir(parents=True, exist_ok=True)
     index_client = QdrantClient(path=str(directory / "qdrant"))
     try:
-        index = GuidelineIndex(index_client)
-        try:
-            index.ingest()
-            logger.info("Guideline pack installed: %s", index.collection)
-        except Exception as error:
-            if args.ingest_only:
-                raise
-            logger.warning("Guideline pack setup unavailable (%s)", type(error).__name__)
+        indexes = {
+            condition_id: GuidelineIndex(index_client, profile.scope)
+            for condition_id, profile in PROFILES.items()
+            if profile.scope.evidencePackVersion
+        }
+        for condition_id, index in indexes.items():
+            try:
+                index.ingest()
+                logger.info("Guideline pack installed: %s", index.collection)
+            except Exception as error:
+                if args.ingest_only:
+                    raise
+                logger.warning("Guideline pack setup unavailable for %s (%s)", condition_id, type(error).__name__)
         if args.ingest_only:
             return
         queue = RunQueue(directory / "runs.sqlite")
@@ -39,8 +45,13 @@ def main():
                 time.sleep(0.4)
                 continue
             try:
-                graph = build_workflow(index, queue.latest_live_registry,
-                                       lambda value: queue.save_checkpoint(claim, value), claim.county_fips)
+                profile = PROFILES[claim.scope.conditionId]
+                if claim.scope != profile.scope:
+                    raise ValueError("Queued scope uses a condition policy or evidence pack that is no longer installed")
+                graph = build_workflow(
+                    indexes.get(profile.scope.conditionId), lambda: queue.latest_live_registry(claim.scope),
+                    lambda value: queue.save_checkpoint(claim, value), claim.county_fips, profile,
+                )
                 checkpoint = Checkpoint.model_validate_json(claim.checkpoint) if claim.checkpoint else None
                 brief = graph.invoke({"checkpoint": checkpoint})["brief"]
                 if queue.finish(claim, brief):

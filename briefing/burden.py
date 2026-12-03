@@ -1,4 +1,4 @@
-"""County-level adult asthma context from the pinned CDC PLACES release."""
+"""Condition-specific county context from the pinned CDC PLACES release."""
 
 from datetime import datetime, timezone
 
@@ -10,19 +10,22 @@ DATASET = "https://data.cdc.gov/resource/swc5-untb.json"
 SOURCE = "https://data.cdc.gov/500-Cities-Places/PLACES-Local-Data-for-Better-Health-County-Data-20/swc5-untb/data"
 
 
-def county_burden(fips: str | None) -> Burden:
+def county_burden(fips: str | None, measure: str | None = "CASTHMA") -> Burden:
     if fips is None:
         return Burden(status="not_requested", reason="Provide a county FIPS code to include CDC PLACES estimates.")
+    if measure is None:
+        return Burden(status="no_coverage", fips=fips, reason="No reviewed CDC county measure is mapped to this condition.")
+    label = {"CASTHMA": "Current asthma among adults", "COPD": "COPD among adults"}[measure]
     try:
         response = httpx.get(DATASET, timeout=8, params={
-            "locationid": fips, "measureid": "CASTHMA", "datavaluetypeid": "CrdPrv", "$limit": 2,
+            "locationid": fips, "measureid": measure, "datavaluetypeid": "CrdPrv", "$limit": 2,
         })
         response.raise_for_status()
         rows = response.json()
         if not isinstance(rows, list):
             raise ValueError("Invalid CDC dataset response")
         if not rows:
-            return Burden(status="no_coverage", fips=fips, reason="No adult asthma estimate is available in this CDC release.")
+            return Burden(status="no_coverage", fips=fips, reason="No county estimate is available for this condition in this CDC release.")
         if len(rows) != 1:
             raise ValueError("Expected a single county estimate in the pinned release")
         row = rows[0]
@@ -38,7 +41,7 @@ def county_burden(fips: str | None) -> Burden:
             status="available", fips=fips, location=location, year=int(row["year"]),
             prevalence=estimate, lower95=low, upper95=high,
             evidence=Evidence(
-                id=f"cdc-places-2025-{fips}", kind="CDC evidence", title="Current asthma among adults",
+                id=f"cdc-places-2025-{measure}-{fips}", kind="CDC evidence", title=label,
                 publisher="Centers for Disease Control and Prevention",
                 location=f"PLACES 2025 county release · {location}", sourceDate=row["year"],
                 retrievedAt=datetime.now(timezone.utc), url=SOURCE,
