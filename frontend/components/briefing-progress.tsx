@@ -36,6 +36,12 @@ const milestones = [
 
 type Feedback = { activity: RunActivity | null; slow: boolean; problem: RunProblem | null };
 
+export function BriefingMark() {
+  return <div className="document-mark" aria-hidden="true">
+    <span><FileText size={30} strokeWidth={1.6} /></span>
+  </div>;
+}
+
 export function RunAnnouncement({ activity, slow, problem }: Feedback) {
   return <p className="visually-hidden" role="status" aria-atomic="true">
     {activity ? activityMessages[activity] + (slow ? " " + slowMessage : "")
@@ -52,11 +58,9 @@ export function BriefingProgress({ activity, slow, countyFips, headingRef }: {
   const steps = milestones.filter(step => step.id !== "community_burden" || countyFips);
   const current = steps.findIndex(step => step.id === (activity === "prepare_trial_search" ? "trial_search" : activity));
 
-  return <div className="briefing-progress">
-    <div className="progress-intro">
-      <div className="progress-mark" aria-hidden="true">
-        <span><FileText size={30} strokeWidth={1.6} /></span>
-      </div>
+  return <div className="intake-layout briefing-progress">
+    <div className="intake-intro">
+      <BriefingMark />
       <h1 tabIndex={-1} ref={headingRef}>Building your briefing</h1>
       <div className="progress-scope">
         <strong>Adult asthma</strong>
