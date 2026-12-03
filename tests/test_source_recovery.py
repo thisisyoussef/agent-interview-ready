@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -95,18 +96,43 @@ def test_guideline_coverage_is_distinct_from_call_failure(monkeypatch, embed_pay
 
 
 @pytest.mark.parametrize(
-    ("status", "payload", "expected"),
+    ("status", "content", "expected", "attempts"),
     [
-        (503, {}, "failed"),
-        (200, {"message": {"content": ""}}, "empty"),
-        (200, {"message": {"tool_calls": [{"function": {"name": "unknown"}}]}}, "failed"),
-        (200, {"message": {"tool_calls": [{"function": {
-            "name": "search_clinical_trials", "arguments": ARGUMENTS.model_dump(),
-        }}]}}, "available"),
+        (503, "", "failed", 2),
+        (200, "", "empty", 2),
+        (200, '{"tool":"no_tool","arguments":null}', "empty", 1),
+        (200, '{"tool":"unknown","arguments":null}', "failed", 2),
+        (200, '{"tool":"search_clinical_trials","arguments":null}', "failed", 2),
+        (200, '{"tool":"search_clinical_trials","arguments":{"condition":"COPD","population":"adult-inclusive"}}',
+         "failed", 2),
+        (200, json.dumps({"tool": "search_clinical_trials", "arguments": ARGUMENTS.model_dump()}), "available", 1),
     ],
 )
-def test_model_selection_uses_validated_defaults_when_it_cannot_select(monkeypatch, status, payload, expected):
-    monkeypatch.setattr(workflow.httpx, "post", lambda url, **_: httpx.Response(
-        status, request=httpx.Request("POST", url), json=payload,
-    ))
+def test_model_selection_validates_the_structured_decision(monkeypatch, status, content, expected, attempts):
+    requests = []
+
+    def post(url, *, json, **_):
+        requests.append(json)
+        return httpx.Response(status, request=httpx.Request("POST", url), json={"message": {"content": content}})
+
+    monkeypatch.setattr(workflow.httpx, "post", post)
+    monkeypatch.setattr("briefing.source_http.sleep", lambda _: None)
     assert workflow.select_search() == (ARGUMENTS, expected)
+    assert len(requests) == attempts
+    assert requests[0]["think"] is False
+    assert requests[0]["format"]["properties"]["tool"]["enum"] == ["search_clinical_trials", "no_tool"]
+
+
+def test_model_selection_uses_the_confirmed_registry_query(monkeypatch):
+    profile = workflow.PROFILES["copd"]
+    requested = SearchArgs(condition=profile.registry_query, population="adult-inclusive")
+
+    def post(url, *, json: dict, **_):
+        assert json["format"]["$defs"]["SearchArgs"]["properties"]["condition"]["const"] == requested.condition
+        content = requested.model_dump_json()
+        return httpx.Response(200, request=httpx.Request("POST", url), json={
+            "message": {"content": '{"tool":"search_clinical_trials","arguments":' + content + '}'},
+        })
+
+    monkeypatch.setattr(workflow.httpx, "post", post)
+    assert workflow.select_search(profile) == (requested, "available")
