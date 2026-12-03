@@ -1,28 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
-import { ArrowRight, BookOpen, Building2, CircleAlert, FileText, FlaskConical, Layers3, LoaderCircle, Search, X } from "lucide-react";
+import { ArrowRight, BookOpen, Building2, CircleAlert, FileText, FlaskConical, Layers3, Search, X } from "lucide-react";
 import { generateAdultAsthmaBrief, readBriefing, startBriefing } from "../app/actions";
-import { displayDate, isPersonalRequest, organizationsFor, readFollowUp, trialPhases, type Brief, type RunStage, type Scenario } from "../lib/briefing";
+import { displayDate, isPersonalRequest, organizationsFor, readFollowUp, trialPhases, type Brief, type Scenario } from "../lib/briefing";
+import { BriefingProgress, RunAnnouncement, RunFeedback, type RunActivity, type RunProblem } from "./briefing-progress";
 import { EvidencePanel } from "./evidence-panel";
 
 type EntryNotice = "unsupported" | "empty" | null;
-type RunProblem = "failed" | "submit" | "status" | "waiting";
-
-const stageMessages: Record<RunStage, string> = {
-  guidelines: "Reviewing guideline evidence…",
-  prepare_trial_search: "Preparing the clinical trial search…",
-  trial_search: "Searching ClinicalTrials.gov…",
-  community_burden: "Checking CDC data for your county…",
-  validate_brief: "Assembling the brief and checking citations…",
-};
-
-const problemMessages: Record<RunProblem, string> = {
-  failed: "The briefing run failed. You can try again with the same inputs.",
-  submit: "We couldn’t confirm your request. Try sending it again.",
-  status: "We lost contact with the briefing service. Check the status to reconnect to your run.",
-  waiting: "Your briefing was still in progress at the last check. Check its status to continue.",
-};
 
 const scenarios: { value: Scenario; label: string }[] = [
   { value: "saved", label: "Saved records" },
@@ -44,13 +29,15 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
   const [feedback, setFeedback] = useState("");
   const [scenario, setScenario] = useState<Scenario>("saved");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [activity, setActivity] = useState<string | null>(null);
+  const [activity, setActivity] = useState<RunActivity | null>(null);
   const [slow, setSlow] = useState(false);
   const [runProblem, setRunProblem] = useState<RunProblem | null>(null);
   const request = useRef<{ id: string; accepted: boolean } | null>(null);
   const loading = useRef(false);
   const origin = useRef<HTMLButtonElement>(null);
   const entryField = useRef<HTMLInputElement>(null);
+  const entrySubmit = useRef<HTMLButtonElement>(null);
+  const progressHeading = useRef<HTMLHeadingElement>(null);
   const phaseSelect = useRef<HTMLSelectElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const redirectHeading = useRef<HTMLHeadingElement>(null);
@@ -68,6 +55,11 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
   useEffect(() => {
     if (redirect) redirectHeading.current?.focus();
   }, [redirect]);
+
+  useEffect(() => {
+    if (pending) progressHeading.current?.focus();
+    else if (runProblem) entrySubmit.current?.focus();
+  }, [pending, runProblem]);
 
   const trials = brief?.trials.filter(trial => (!phase || trialPhases(trial).includes(phase)) && (!status || trial.status === status)) ?? [];
   const visibleStudyIds = new Set(trials.map(trial => trial.id));
@@ -113,7 +105,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
     setNotice(null);
     setRedirect(false);
     setRunProblem(null);
-    setActivity(request.current?.accepted ? "Checking briefing status…" : "Starting your briefing…");
+    setActivity(showScenarios ? "demo" : request.current?.accepted ? "checking" : "starting");
     const slowTimer = window.setTimeout(() => setSlow(true), 12_000);
     try {
       let result: Brief | null;
@@ -130,8 +122,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
             setRunProblem("waiting");
             return;
           }
-          setActivity(run.status === "queued" ? "Briefing queued…"
-            : run.stage ? stageMessages[run.stage] : "Working on your briefing…");
+          setActivity(run.status === "queued" ? "queued" : run.stage ?? "working");
           await new Promise(resolve => setTimeout(resolve, 750));
           run = await readBriefing(submission.id);
         }
@@ -236,48 +227,52 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
         <span className="app-context">Health system strategy</span>
       </div></header>
       <main className="container main">
-        {!brief && <section className="entry surface">
-          <div className="entry-intro">
-            <span className="feature-icon"><FileText size={24} aria-hidden="true" /></span>
-            <h1>Build a condition briefing</h1>
-            <p>Review current care, studies in development, and the organizations involved before your service-line discussion.</p>
-          </div>
-          <form className="entry-form" onSubmit={submitCondition}>
-            <label htmlFor="condition">Condition</label>
-            <div className="entry-input">
-              <Search size={19} aria-hidden="true" />
-              <input id="condition" ref={entryField} value={condition} maxLength={180} placeholder="e.g. Asthma" disabled={pending}
-                onChange={event => { setCondition(event.target.value); setNotice(null); clearRun(); }} />
+        {!brief && <section className={"entry surface" + (pending ? " entry-generating" : "")}>
+          <RunAnnouncement activity={activity} slow={slow} problem={runProblem} />
+          {activity && <BriefingProgress activity={activity} slow={slow} countyFips={countyFips} headingRef={progressHeading} />}
+          <div className="entry-editor" hidden={pending}>
+            <div className="entry-intro">
+              <span className="feature-icon"><FileText size={24} aria-hidden="true" /></span>
+              <h1>Build a condition briefing</h1>
+              <p>Review current care, studies in development, and the organizations involved before your service-line discussion.</p>
             </div>
-            {!showScenarios && <>
-              <label htmlFor="county-fips">County FIPS code (optional)</label>
+            <form className="entry-form" onSubmit={submitCondition}>
+              <label htmlFor="condition">Condition</label>
               <div className="entry-input">
-                <input id="county-fips" inputMode="numeric" pattern="[0-9]{5}" maxLength={5} placeholder="e.g. 26163" disabled={pending}
-                  value={countyFips} onChange={event => { setCountyFips(event.target.value); setNotice(null); clearRun(); }} />
+                <Search size={19} aria-hidden="true" />
+                <input id="condition" ref={entryField} value={condition} maxLength={180} placeholder="e.g. Asthma" disabled={pending}
+                  onChange={event => { setCondition(event.target.value); setNotice(null); clearRun(); }} />
               </div>
-            </>}
-            <div className="input-presets" role="group" aria-label="Demo input presets">
-              <span className="supporting">Quick fill</span>
-              <button className="chip" type="button" disabled={pending} onClick={() => fillDemoInput()}>Asthma only</button>
-              {!showScenarios && <button className="chip" type="button" disabled={pending} onClick={() => fillDemoInput("26163")}>
-                Asthma + Wayne County
-              </button>}
-            </div>
-            <button className="button primary" type="submit" disabled={pending}>
-              {pending ? "Generating brief…" : needsStatusCheck ? "Check briefing status" : runProblem ? "Try again" : "Generate brief"}
-              {!pending && <ArrowRight size={17} aria-hidden="true" />}
-            </button>
-            <RunFeedback activity={activity} slow={slow} problem={runProblem} />
-            <p className="supporting">Coverage available for adult asthma and U.S. care.</p>
-          </form>
-          {notice === "empty" && <Notice>Enter a condition to start a briefing.</Notice>}
-          {notice === "unsupported" && <Notice>Guideline coverage is available for adult asthma.
-            <button type="button" className="button secondary" onClick={() => load(scenario)}>Use adult asthma</button>
-          </Notice>}
-          {showScenarios && <div className="demo-controls"><label htmlFor="demo">Simulated scenario</label>
-            <select id="demo" value={scenario} disabled={pending} onChange={event => { setScenario(event.target.value as Scenario); clearRun(); }}>
-              {scenarios.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-            </select></div>}
+              {!showScenarios && <>
+                <label htmlFor="county-fips">County FIPS code (optional)</label>
+                <div className="entry-input">
+                  <input id="county-fips" inputMode="numeric" pattern="[0-9]{5}" maxLength={5} placeholder="e.g. 26163" disabled={pending}
+                    value={countyFips} onChange={event => { setCountyFips(event.target.value); setNotice(null); clearRun(); }} />
+                </div>
+              </>}
+              <div className="input-presets" role="group" aria-label="Demo input presets">
+                <span className="supporting">Quick fill</span>
+                <button className="chip" type="button" disabled={pending} onClick={() => fillDemoInput()}>Asthma only</button>
+                {!showScenarios && <button className="chip" type="button" disabled={pending} onClick={() => fillDemoInput("26163")}>
+                  Asthma + Wayne County
+                </button>}
+              </div>
+              <RunFeedback activity={null} slow={false} problem={runProblem} />
+              <button ref={entrySubmit} className="button primary" type="submit" disabled={pending}>
+                {needsStatusCheck ? "Check briefing status" : runProblem ? "Try again" : "Generate brief"}
+                <ArrowRight size={17} aria-hidden="true" />
+              </button>
+              <p className="supporting">Coverage available for adult asthma and U.S. care.</p>
+            </form>
+            {notice === "empty" && <Notice>Enter a condition to start a briefing.</Notice>}
+            {notice === "unsupported" && <Notice>Guideline coverage is available for adult asthma.
+              <button type="button" className="button secondary" onClick={() => load(scenario)}>Use adult asthma</button>
+            </Notice>}
+            {showScenarios && <div className="demo-controls"><label htmlFor="demo">Simulated scenario</label>
+              <select id="demo" value={scenario} disabled={pending} onChange={event => { setScenario(event.target.value as Scenario); clearRun(); }}>
+                {scenarios.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+              </select></div>}
+          </div>
         </section>}
 
         {redirect && <section className="redirect surface" aria-labelledby="redirect-title">
@@ -360,6 +355,7 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
                     {pending ? "Retrying…" : needsStatusCheck ? "Check briefing status" : "Retry trial search"}
                   </button>
                 </Notice> : snapshotVisible && <p className="supporting">Saved records from {displayDate(brief.snapshotDate)}.</p>}
+                <RunAnnouncement activity={activity} slow={slow} problem={runProblem} />
                 <RunFeedback activity={activity} slow={slow} problem={runProblem} />
 
                 <div className="filters">
@@ -447,14 +443,4 @@ export function BriefingWorkspace({ showScenarios }: { showScenarios: boolean })
 
 function Notice({ children, tone = "neutral" }: { children: ReactNode; tone?: "neutral" | "error" }) {
   return <div className={"notice " + tone} role="status"><CircleAlert size={18} aria-hidden="true" /><div>{children}</div></div>;
-}
-
-function RunFeedback({ activity, slow, problem }: { activity: string | null; slow: boolean; problem: RunProblem | null }) {
-  return <div role="status" aria-atomic="true" className={problem ? "run-feedback error" : "run-feedback"}>
-    {activity && <>
-      <LoaderCircle className="run-spinner" size={19} aria-hidden="true" />
-      <div><p>{activity}</p>{slow && <p className="supporting">Still working. Keep this tab open to see the result.</p>}</div>
-    </>}
-    {problem && <><CircleAlert size={19} aria-hidden="true" /><p>{problemMessages[problem]}</p></>}
-  </div>;
 }
