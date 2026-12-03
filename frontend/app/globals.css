@@ -321,3 +321,5 @@ td time { white-space: nowrap; }
   input { font-size: 16px; }
   .button, .icon-button, .chip, .citation, select, .section-nav a { min-height: 44px; }
 }
+
+#research-activity { scroll-margin-top: 16px; }
