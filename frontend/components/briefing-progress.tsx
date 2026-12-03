@@ -1,4 +1,4 @@
-import { BookOpen, Check, CircleAlert, FileCheck2, FileText, FlaskConical, MapPin } from "lucide-react";
+import { BookOpen, Check, CircleAlert, FileCheck2, FlaskConical, MapPin } from "lucide-react";
 import type { Ref } from "react";
 import type { RunStage } from "../lib/briefing";
 
@@ -36,10 +36,8 @@ const milestones = [
 
 type Feedback = { activity: RunActivity | null; slow: boolean; problem: RunProblem | null };
 
-export function BriefingMark() {
-  return <div className="document-mark" aria-hidden="true">
-    <span><FileText size={30} strokeWidth={1.6} /></span>
-  </div>;
+export function BriefingMark({ compact = false }: { compact?: boolean }) {
+  return <span className={compact ? "scopeleaf-mark compact" : "scopeleaf-mark"} aria-hidden="true" />;
 }
 
 export function RunAnnouncement({ activity, slow, problem }: Feedback) {

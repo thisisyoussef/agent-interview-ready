@@ -37,11 +37,13 @@ Keep a small repeatable eval set with expected outcomes. Use fixtures for determ
 
 ## Single client pitch slide
 
-**Condition briefings with evidence your strategy team can inspect**
+**Scopeleaf | Condition briefings for Alder Reach Health**
+
+Alder Reach Health is a fictional regional health system. Its strategy team is preparing for a respiratory service-line planning discussion and needs a briefing its clinical reviewers can verify.
 
 - **Problem** — Strategy analysts assemble each condition briefing from guidelines, trial records, and regulatory sources.
 - **Proposed workflow** — Enter a condition and get a dated brief on today’s care, treatments in development, and organizations involved. Open a guideline passage or trial record directly from the brief.
-- **Pilot ask** — Try the tool with strategy analysts on one service line. Measure time to a reviewed brief and the share of material claims a reviewer can verify. Use observed pilot results for any savings claim.
+- **Pilot ask** — Start with Alder Reach Health’s respiratory service line. Measure time to a reviewed brief and the share of material claims a reviewer can verify. Use observed pilot results for any savings claim.
 
 Use one screenshot of the working brief if it shows the three sections and readable citations. Keep implementation details for the demo and defense.
 
