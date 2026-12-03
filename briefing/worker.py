@@ -2,11 +2,13 @@ import argparse
 import logging
 import time
 
+from dotenv import load_dotenv
 from qdrant_client import QdrantClient
 
 from briefing.evidence import GuidelineIndex
 from briefing.queue import RunQueue, state_dir
-from briefing.workflow import Checkpoint, build_workflow
+from briefing.telemetry import trace_client, trace_execution
+from briefing.workflow import Checkpoint, build_workflow, invoke_workflow
 
 logger = logging.getLogger(__name__)
 
@@ -16,14 +18,19 @@ def main():
     parser.add_argument("--ingest-only", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
+    load_dotenv()
+    langsmith = trace_client()
     directory = state_dir()
     directory.mkdir(parents=True, exist_ok=True)
     index_client = QdrantClient(path=str(directory / "qdrant"))
     try:
         index = GuidelineIndex(index_client)
         try:
-            index.ingest()
+            with trace_execution("briefing.ingest_guidelines", langsmith) as output:
+                index.ingest()
+                output.update(status="ok", guideline_count=len(index.pack))
             logger.info("Guideline pack installed: %s", index.collection)
         except Exception as error:
             if args.ingest_only:
@@ -45,7 +52,7 @@ def main():
                     record_stage=lambda stage: queue.record_stage(claim, stage),
                 )
                 checkpoint = Checkpoint.model_validate_json(claim.checkpoint) if claim.checkpoint else None
-                brief = graph.invoke({"checkpoint": checkpoint})["brief"]
+                brief = invoke_workflow(graph, checkpoint, langsmith)
                 if queue.finish(claim, brief):
                     logger.info("Completed run %s (%s, %s studies)", claim.id, brief.registry, len(brief.trials))
             except Exception as error:
@@ -53,6 +60,8 @@ def main():
                 queue.finish(claim, None)
     finally:
         index_client.close()
+        if langsmith is not None:
+            langsmith.flush(timeout=5)
 
 
 if __name__ == "__main__":

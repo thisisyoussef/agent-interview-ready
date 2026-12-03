@@ -11,6 +11,7 @@ import httpx
 from qdrant_client import QdrantClient, models
 
 from briefing.contracts import CareClaim, Evidence, EvidenceField
+from briefing.source_http import EmptySourceResponse, call_source
 
 GUIDE = (
     "https://www.nhlbi.nih.gov/sites/default/files/publications/"
@@ -84,10 +85,6 @@ class EmbeddingFailed(RuntimeError):
     pass
 
 
-class EmptyEmbeddings(EmbeddingFailed):
-    pass
-
-
 class GuidelineIndex:
     def __init__(self, client: QdrantClient):
         self.client = client
@@ -97,25 +94,28 @@ class GuidelineIndex:
         self.collection = "adult_asthma_" + hashlib.sha256(contents.encode()).hexdigest()[:16]
 
     def embed(self, texts: list[str]) -> list[list[float]]:
-        response = httpx.post(
-            f"{ollama_url()}/api/embed",
-            json={"model": self.model, "input": texts},
-            timeout=20,
+        def decode(response: httpx.Response) -> list[list[float]]:
+            vectors = response.json()["embeddings"]
+            if vectors == [] or vectors == [[] for _ in texts]:
+                raise EmptySourceResponse("Ollama returned no embedding vectors")
+            if (
+                not isinstance(vectors, list) or len(vectors) != len(texts)
+                or any(
+                    not isinstance(vector, list) or not vector or len(vector) != len(vectors[0])
+                    or any(type(value) not in (int, float) or not math.isfinite(value) for value in vector)
+                    for vector in vectors
+                )
+            ):
+                raise ValueError("Invalid embedding response")
+            return vectors
+
+        return call_source(
+            "ollama.embed",
+            lambda: httpx.post(
+                f"{ollama_url()}/api/embed", json={"model": self.model, "input": texts}, timeout=20,
+            ),
+            decode,
         )
-        response.raise_for_status()
-        vectors = response.json()["embeddings"]
-        if vectors == [] or vectors == [[] for _ in texts]:
-            raise EmptyEmbeddings("Ollama returned no embedding vectors")
-        if (
-            not isinstance(vectors, list) or len(vectors) != len(texts)
-            or any(
-                not isinstance(vector, list) or not vector
-                or any(type(value) not in (int, float) or not math.isfinite(value) for value in vector)
-                for vector in vectors
-            )
-        ):
-            raise ValueError("Invalid embedding response")
-        return vectors
 
     def ingest(self) -> None:
         if self.client.collection_exists(self.collection):
@@ -142,7 +142,9 @@ class GuidelineIndex:
     def retrieve(self) -> list[Evidence]:
         try:
             vector, = self.embed(["search_query: Adult asthma maintenance and symptom relief, persistent asthma care"])
-        except (httpx.HTTPError, httpx.InvalidURL, KeyError, TypeError, ValueError) as error:
+        except EmptySourceResponse:
+            raise
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError) as error:
             raise EmbeddingFailed("Could not embed the guideline query") from error
         response = self.client.query_points(
             self.collection, query=vector, limit=len(self.pack), with_payload=True,

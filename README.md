@@ -50,6 +50,14 @@ The LangGraph tool call uses local Ollama. The activity drawer labels applicatio
 
 Set `BRIEFING_STATE_DIR` for a separate local queue and index, or `BRIEFING_API_URL` in the frontend when changing the API origin. Run backend checks with `uv run python -m pytest -q` and frontend checks with `npm --prefix frontend run typecheck`.
 
+### Tracing and source retries
+
+Set `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, and optionally `LANGSMITH_PROJECT` (defaults to `agent-interview`) in the worker's local `.env`, then restart the worker. Each run records the LangGraph collection and validation stages and a child span for each source attempt. Span output includes attempt number, HTTP status when available, retry decision, counts, and evidence availability. The worker disables automatic LangGraph payload tracing and emits its own summaries. Trace inputs are empty. Request values, provider bodies, briefing text, IDs from the application queue, and raw exception messages stay out of the trace.
+
+Each read-only source operation can make two total calls. A transport error, timeout, HTTP 408/429/5xx, an invalid response, or missing required output triggers one retry after 250 ms. Other HTTP failures stop immediately. The trial search makes distinct Phase 3 and Phase 2 page requests and an optional registry-version request. The retry limit applies separately to each request within a worker execution. If a phase still fails, the briefing keeps studies from the other phase. If a phase fails and no usable live studies remain, the briefing uses an eligible dated snapshot or reports an outage. A completed search with zero eligible studies does not trigger a retry. Version failure leaves the timestamp unknown. Ollama tool-selection failure uses labeled default arguments, and unavailable guideline or CDC sources retain their existing section statuses.
+
+Source spans report `http_<status>`, `timeout`, `transport_error`, `invalid_response`, or `empty_response`. The validation stage reports `invalid_brief` for a rejected briefing contract. Review these in the configured LangSmith project alongside the parent stage's outcome.
+
 ## Give Codex this kickoff prompt
 
 > Read AGENTS.md, PRODUCT.md, and docs/interview-plan.md. Implement and verify the first browser-to-briefing slice for U.S. adult asthma. Confirm the model, embeddings, and source paths early. Then follow the plan through the single pitch slide and live-demo rehearsal. Keep the startup commands and verified handoff current so I can direct the build and explain it during the interview.
