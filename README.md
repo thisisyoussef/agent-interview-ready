@@ -57,6 +57,8 @@ Set `BRIEFING_STATE_DIR` for a separate local queue, or `BRIEFING_API_URL` in th
 
 ### Hosted demo
 
+GitHub `main` triggers independent production deployments for the Vercel frontend and the Railway `briefing-api` service. After a merge, check that both active deployments report the same commit as `main` and confirm the Railway `/health` endpoint returns HTTP 200.
+
 The public browser sends live briefing requests to Vercel’s same-origin API route. That route forwards them with server-side authorization to a single Railway service. Railway runs the FastAPI API, the queue worker, and Ollama in one container. The Railway volume mounted at `/data` holds the SQLite queue and Ollama model downloads. Keep the service at one replica. The entrypoint fetches the tool-selection model if missing before opening the API port. Set `PORT=8080` on Railway and configure a deployment health check at `/health` with a 900-second startup window for first-time model downloads.
 
 Set `BRIEFING_API_TOKEN` as a secret on Railway and as a server-only production variable on Vercel. Set `BRIEFING_API_URL` on Vercel to the Railway HTTPS origin. The API requires the shared bearer token to resolve conditions, submit runs, or read results, and accepts up to 20 new runs per hour. All confirmed condition names can use live public evidence collection. The hosted deployment serves the bundled reviewed evidence for adult asthma. The other bundled care and approval summaries stay in the local workflow pending independent clinical review. The original public `?demo=1` link opens live generation once both Vercel variables are set. Use `?demo=saved` for the labeled saved scenarios.
