@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 0–15 min | Confirm scope and probe dependencies | One model call, responses from MedlinePlus, PubMed, openFDA and ClinicalTrials.gov, and selected reviewed guideline passages. Start with one condition and a small evidence packet. |
 | 15–65 min | Implement a vertical slice | From the browser, submit adult asthma and see a structured brief with a guideline citation, trial evidence, and an organization linked to a trial. |
-| 65–100 min | Make evidence and behavior inspectable | Open a source, inspect the tool trace, carry the condition into a follow-up, and show distinct states for empty results and upstream failure. |
+| 65–100 min | Make evidence and behavior inspectable | Open a source, expand an API call to see the request and captured response, carry the condition into a follow-up, and show distinct states for empty results and upstream failure. |
 | 100–125 min | Run evals and fix demo blockers | Record pass/fail, inspect the real browser flow, and try the patient-specific guardrail. Prepare a dated, labeled saved-evidence option for network trouble. |
 | 125–140 min | Prepare the two-page client pitch | Present the buyer problem, proposed workflow, value, and pilot ask. Verify legibility in presentation view. |
 | 140–150 min | Rehearse from a clean session | Run the demo and practice concise answers. Save the verified commands, evidence mode, known limitations, and next action in the handoff if work is interrupted. |
