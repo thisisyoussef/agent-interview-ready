@@ -85,6 +85,18 @@ def test_live_collection_creates_an_inspectable_pack_through_the_worker(monkeypa
         assert sorted(request.url.path.rsplit("/", 1)[-1] for request in calls) == [
             "esearch.fcgi", "esummary.fcgi", "label.json", "query",
         ]
+        captured = {call["operation"]: call for call in payload["activity"]["calls"]}
+        assert len(captured) == 4
+        requests_by_endpoint = {str(request.url.copy_with(query=None)): request for request in calls}
+        for entry in captured.values():
+            request = requests_by_endpoint[entry["request"]["endpoint"]]
+            assert {name: str(value) for name, value in entry["request"]["parameters"].items()} == dict(request.url.params)
+            assert entry["httpStatus"] == 200
+            assert entry["attempt"] == 1
+        assert captured["pubmed.search"]["result"]["values"]["pmids"] == ["12345", "67890"]
+        assert captured["pubmed.summaries"]["result"]["citationIds"] == ["pubmed-12345"]
+        assert captured["openfda.drug_labels"]["result"]["citationIds"] == [f"label-{SET_ID}"]
+        assert "test-token" not in str(captured)
         assert pack["sources"] == {
             "healthTopics": {"status": "available", "citationIds": ["medlineplus-91"]},
             "practiceLiterature": {"status": "available", "citationIds": ["pubmed-12345"]},
@@ -122,7 +134,14 @@ def test_pack_preserves_other_sources_after_provider_failure(monkeypatch):
         return httpx.Response(200, request=request, json={"esearchresult": {"idlist": []}})
 
     monkeypatch.setattr(public_evidence.httpx, "get", get)
-    pack, evidence = public_evidence.collect_public_evidence(lookup_profile("Synthetic condition"))
+    with source_http.capture_source_calls() as captured:
+        pack, evidence = public_evidence.collect_public_evidence(lookup_profile("Synthetic condition"))
+    attempts = [entry for entry in captured if entry.operation == "medlineplus.health_topics"]
+    assert [(entry.attempt, entry.httpStatus, entry.willRetry) for entry in attempts] == [(1, 503, True), (2, 503, False)]
+    assert all(entry.result is None and entry.errorCode == "http_503" for entry in attempts)
+    label_call = next(entry for entry in captured if entry.operation == "openfda.drug_labels")
+    assert label_call.httpStatus == 404
+    assert label_call.result.citationIds == []
     assert not evidence
     assert {key: result.status for key, result in pack.sources.items()} == {
         "healthTopics": "failed", "practiceLiterature": "empty", "drugLabels": "empty",

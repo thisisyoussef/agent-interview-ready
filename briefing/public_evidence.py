@@ -14,8 +14,8 @@ from xml.etree import ElementTree
 import httpx
 
 from briefing.conditions import ConditionProfile, condition_words
-from briefing.contracts import CollectedPack, Evidence, EvidenceField, PackProvider, SourceCoverage
-from briefing.source_http import call_source
+from briefing.contracts import CollectedPack, Evidence, EvidenceField, PackProvider, SourceCoverage, SourceResult
+from briefing.source_http import get_source
 
 MEDLINEPLUS = "https://wsearch.nlm.nih.gov/ws/query"
 PUBMED = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
@@ -106,14 +106,15 @@ def selected_topic(response: httpx.Response, term: str, retrieved: datetime) -> 
     return []
 
 
+def evidence_result(records: list[Evidence]) -> SourceResult:
+    return SourceResult(values={"retainedRecordCount": len(records)}, citationIds=[record.id for record in records])
+
+
 def health_topics(term: str, retrieved: datetime) -> list[Evidence]:
-    return call_source(
-        "medlineplus.health_topics",
-        lambda: httpx.get(MEDLINEPLUS, params={
-            "db": "healthTopics", "term": f'"{term}"', "rettype": "topic", "retmax": 8, "tool": "scopeleaf",
-        }, timeout=TIMEOUT),
-        lambda response: selected_topic(response, term, retrieved),
-        timeout_seconds=TIMEOUT, summarize=lambda results: {"record_count": len(results)},
+    return get_source(
+        "medlineplus.health_topics", MEDLINEPLUS, lambda response: selected_topic(response, term, retrieved),
+        params={"db": "healthTopics", "term": f'"{term}"', "rettype": "topic", "retmax": 8, "tool": "scopeleaf"},
+        inspect=evidence_result, timeout_seconds=TIMEOUT, summarize=lambda results: {"record_count": len(results)},
     )
 
 
@@ -144,32 +145,30 @@ def literature_records(response: httpx.Response, term: str, retrieved: datetime)
     return [record for _, record in sorted(records, key=lambda entry: entry[0])[:4]]
 
 
-def get_pubmed(path: str, params: dict) -> httpx.Response:
+def get_pubmed(endpoint: str, *, params: dict, timeout: int) -> httpx.Response:
     global _next_pubmed_request
     with _pubmed_lock:
         delay = _next_pubmed_request - monotonic()
         if delay > 0:
             sleep(delay)
         _next_pubmed_request = monotonic() + PUBMED_INTERVAL
-    return httpx.get(f"{PUBMED}/{path}", params=params, timeout=TIMEOUT)
+    return httpx.get(endpoint, params=params, timeout=timeout)
 
 
 def practice_literature(term: str, retrieved: datetime) -> list[Evidence]:
     params = {"db": "pubmed", "retmode": "json", "tool": "scopeleaf"}
     types = " OR ".join(f"{value}[Publication Type]" for value in LITERATURE_TYPES)
-    ids = call_source(
-        "pubmed.search",
-        lambda: get_pubmed("esearch.fcgi", {
-            **params, "term": f'"{term}"[Title] AND ({types})', "retmax": 12, "sort": "relevance",
-        }),
-        pubmed_ids, timeout_seconds=TIMEOUT, summarize=lambda results: {"record_count": len(results)},
+    ids = get_source(
+        "pubmed.search", f"{PUBMED}/esearch.fcgi", pubmed_ids, get=get_pubmed,
+        params={**params, "term": f'"{term}"[Title] AND ({types})', "retmax": 12, "sort": "relevance"},
+        inspect=lambda records: SourceResult(values={"recordCount": len(records), "pmids": records}),
+        timeout_seconds=TIMEOUT, summarize=lambda results: {"record_count": len(results)},
     )
     if not ids:
         return []
-    return call_source(
-        "pubmed.summaries",
-        lambda: get_pubmed("esummary.fcgi", {**params, "id": ",".join(ids)}),
-        lambda response: literature_records(response, term, retrieved),
+    return get_source(
+        "pubmed.summaries", f"{PUBMED}/esummary.fcgi", lambda response: literature_records(response, term, retrieved),
+        get=get_pubmed, params={**params, "id": ",".join(ids)}, inspect=evidence_result,
         timeout_seconds=TIMEOUT, summarize=lambda results: {"record_count": len(results)},
     )
 
@@ -223,13 +222,10 @@ def drug_labels(term: str, retrieved: datetime) -> list[Evidence]:
     # Label text can use a possessive eponym where a terminology source does
     # not. The normalized condition must still match the actual indication.
     query = " OR ".join(phrases)
-    return call_source(
-        "openfda.drug_labels",
-        lambda: httpx.get(FDA, params={
-            "search": f"indications_and_usage:({query})", "sort": "effective_time:desc", "limit": 10,
-        }, timeout=TIMEOUT),
-        lambda response: label_records(response, term, retrieved),
-        timeout_seconds=TIMEOUT, accepted_statuses=(404,),
+    return get_source(
+        "openfda.drug_labels", FDA, lambda response: label_records(response, term, retrieved),
+        params={"search": f"indications_and_usage:({query})", "sort": "effective_time:desc", "limit": 10},
+        inspect=evidence_result, timeout_seconds=TIMEOUT, accepted_statuses=(404,),
         summarize=lambda results: {"record_count": len(results)},
     )
 

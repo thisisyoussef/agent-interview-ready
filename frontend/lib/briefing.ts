@@ -75,6 +75,16 @@ export const researchOperations = [
 export type ResearchOperation = (typeof researchOperations)[number];
 export type ResearchOutcome = "available" | "empty" | "failed" | "skipped";
 
+export type SourceCall = {
+  operation: string;
+  request: { method: "GET" | "POST"; endpoint: string; parameters: Record<string, unknown> };
+  attempt: number;
+  httpStatus: number | null;
+  errorCode: string | null;
+  willRetry: boolean;
+  result: { values: Record<string, unknown>; citationIds: string[] } | null;
+};
+
 export type Brief = {
   scope: ConditionScope;
   generatedAt: string;
@@ -107,6 +117,7 @@ export type Brief = {
     candidates: number;
     registryProcessedAt: string | null;
     outcomes?: Partial<Record<ResearchOperation, ResearchOutcome>>;
+    calls?: SourceCall[];
   };
 };
 export type Scenario = "saved" | "empty" | "outage" | "fallback" | "error";

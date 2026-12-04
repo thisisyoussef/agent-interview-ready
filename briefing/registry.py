@@ -5,9 +5,9 @@ from datetime import datetime, timezone
 
 import httpx
 
-from briefing.contracts import Evidence, EvidenceField, Operation, OperationOutcome, RegistryResult, SearchArgs, Trial
+from briefing.contracts import Evidence, EvidenceField, Operation, OperationOutcome, RegistryResult, SearchArgs, SourceResult, Trial
 from briefing.conditions import PROFILES, ConditionProfile
-from briefing.source_http import EmptySourceResponse, call_source
+from briefing.source_http import EmptySourceResponse, get_source
 
 BASE = "https://clinicaltrials.gov/api/v2"
 PHASES: dict[str, Operation] = {"PHASE3": "phase3Search", "PHASE2": "phase2Search"}
@@ -147,11 +147,15 @@ def search_clinical_trials(arguments: SearchArgs, profile: ConditionProfile = PR
                 params["filter.advanced"] += f" AND AREA[StdAge]ADULT AND AREA[Phase]{phase}"
                 params["sort"] = "LastUpdatePostDate:desc"
             try:
-                selected, selected_names, has_eligible, page_count = call_source(
+                selected, selected_names, has_eligible, page_count = get_source(
                     f"clinicaltrials.studies.{phase.lower() if phase else 'condition'}",
-                    lambda: client.get(f"{BASE}/studies", params=params),
+                    f"{BASE}/studies",
                     lambda response: select_studies(response, rows, seen_interventions, profile, shortlist_limit),
-                    timeout_seconds=studies_timeout,
+                    get=client.get, params=params, timeout_seconds=studies_timeout,
+                    inspect=lambda page: SourceResult(
+                        values={"candidateCount": page[3], "eligibleStudyFound": page[2], "shortlistedCount": len(page[0])},
+                        citationIds=list(page[0]),
+                    ),
                     inputs={"phase": phase, "page_size": PAGE_SIZE, "shortlist_limit": shortlist_limit},
                     summarize=lambda page: {
                         "candidate_count": page[3], "has_eligible_study": page[2], "selected_count": len(page[0]),
@@ -167,11 +171,10 @@ def search_clinical_trials(arguments: SearchArgs, profile: ConditionProfile = PR
             seen_interventions.update(selected_names)
 
         try:
-            registry_timestamp = call_source(
+            registry_timestamp = get_source(
                 "clinicaltrials.version",
-                lambda: client.get(f"{BASE}/version", timeout=version_timeout),
-                decode_version,
-                timeout_seconds=version_timeout,
+                f"{BASE}/version", decode_version, get=client.get, timeout_seconds=version_timeout,
+                inspect=lambda timestamp: SourceResult(values={"dataTimestamp": timestamp}),
                 summarize=lambda _: {"registry_timestamp_present": True},
             )
         except EmptySourceResponse:
