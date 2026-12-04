@@ -61,7 +61,7 @@ def test_catalog_resolves_aliases_and_requires_phenotype_selection(monkeypatch, 
         assert conflict.status_code == 409
 
 
-def test_hosted_catalog_and_run_results_exclude_pilot_evidence(monkeypatch, tmp_path):
+def test_hosted_catalog_and_run_results_exclude_pilot_evidence(monkeypatch, tmp_path, empty_public_sources):
     monkeypatch.setenv("BRIEFING_STATE_DIR", str(tmp_path))
     monkeypatch.setenv("BRIEFING_API_TOKEN", "hosted-check")
     headers = {"Authorization": "Bearer hosted-check"}
@@ -100,19 +100,20 @@ def test_hosted_catalog_and_run_results_exclude_pilot_evidence(monkeypatch, tmp_
         assert client.post("/runs", json={"conditionId": "copd"}, headers=headers).status_code == 202
         assert client.get(f"/runs/{run.id}", headers=headers).json() == {"detail": "Briefing run not found."}
 
-    # An existing local index cannot leak a guideline into a hosted trial brief.
-    index = Mock()
+    # A locally available pack must stay outside the hosted scope.
+    load_pack = Mock()
+    monkeypatch.setattr(workflow, "guideline_pack", load_pack)
     monkeypatch.setattr(workflow, "select_search", lambda selected: (
         SearchArgs(condition=selected.registry_query, population="adult-inclusive"), "skipped",
     ))
     monkeypatch.setattr(workflow, "search_clinical_trials", lambda *_: RegistryResult(
         trials=[], retrievedAt=NOW, mode="live",
     ))
-    monkeypatch.setattr(worker, "collect_public_evidence", lambda _: (None, []))
+    monkeypatch.setattr(worker, "collect_public_evidence", empty_public_sources)
     claim = queue.claim()
-    execute_claim(queue, claim, {"copd": index}, None)
+    execute_claim(queue, claim, None)
     assert queue.read(claim.id).brief.evidence == {}
-    index.retrieve.assert_not_called()
+    load_pack.assert_not_called()
 
 
 def test_saved_results_and_reclaimed_checkpoints_are_scoped(monkeypatch, tmp_path):
@@ -137,14 +138,14 @@ def test_saved_results_and_reclaimed_checkpoints_are_scoped(monkeypatch, tmp_pat
     reclaimed = queue.claim()
     assert reclaimed.scope == ASTHMA_SCOPE
     assert reclaimed.checkpoint == checkpoint.model_dump_json()
-    asthma = workflow.build_workflow(None, lambda: None, lambda _: True).invoke({"checkpoint": checkpoint})["brief"]
+    asthma = workflow.build_workflow(lambda: None, lambda _: True).invoke({"checkpoint": checkpoint})["brief"]
     assert queue.finish(reclaimed, asthma)
     assert queue.latest_live_registry() == saved
     assert queue.latest_live_registry(PROFILES["copd"].scope) is None
     assert queue.latest_live_registry(ipf) is None
     assert queue.latest_live_registry(ASTHMA_SCOPE.model_copy(update={"registryPolicyVersion": "future"})) is None
     with pytest.raises(ValueError, match="checkpoint scope"):
-        workflow.build_workflow(None, lambda: None, lambda _: True, profile=PROFILES["copd"]).invoke(
+        workflow.build_workflow(lambda: None, lambda _: True, profile=PROFILES["copd"]).invoke(
             {"checkpoint": checkpoint}
         )
 
@@ -185,12 +186,8 @@ def test_existing_asthma_schema_migrates_without_losing_briefs(tmp_path):
      ("ckd", "Kidney Disease: Improving Global Outcomes", "at risk of progression"),
      ("migraine", None, None), ("ipf", None, None)],
 )
-def test_worker_composes_only_condition_specific_evidence(monkeypatch, condition_id, publisher_fragment, approval_fragment):
+def test_worker_composes_only_condition_specific_evidence(monkeypatch, condition_id, publisher_fragment, approval_fragment, empty_public_sources):
     profile = PROFILES[condition_id]
-
-    class Index:
-        def retrieve(self):
-            return guideline_pack(condition_id)
 
     monkeypatch.setattr(workflow, "select_search", lambda selected: (
         SearchArgs(condition=selected.registry_query, population="adult-inclusive"), "failed",
@@ -203,7 +200,7 @@ def test_worker_composes_only_condition_specific_evidence(monkeypatch, condition
 
     monkeypatch.setattr(workflow, "search_clinical_trials", offline_registry)
     brief = workflow.build_workflow(
-        Index() if publisher_fragment else None, lambda: None, lambda _: True,
+        lambda: None, lambda _: True, collect_public=empty_public_sources,
         county_fips="26163" if condition_id == "hfpef" else None, profile=profile,
     ).invoke({})["brief"]
     assert brief.scope == profile.scope
@@ -275,7 +272,7 @@ def test_open_search_requires_the_confirmed_name_and_matching_id(monkeypatch, tm
 @pytest.mark.parametrize(("scenario", "status"), [
     ("matches", "live"), ("empty", "no_matches"), ("outage", "outage"),
 ])
-def test_hosted_open_search_from_api_to_worker(monkeypatch, tmp_path, scenario, status):
+def test_hosted_open_search_from_api_to_worker(monkeypatch, tmp_path, scenario, status, empty_public_sources):
     monkeypatch.setenv("BRIEFING_STATE_DIR", str(tmp_path))
     monkeypatch.setenv("BRIEFING_API_TOKEN", "hosted-check")
     monkeypatch.setenv("LANGSMITH_TRACING", "true")
@@ -322,11 +319,11 @@ def test_hosted_open_search_from_api_to_worker(monkeypatch, tmp_path, scenario, 
         provider = httpx.Client(transport=httpx.MockTransport(handle))
         with monkeypatch.context() as provider_patch:
             provider_patch.setattr(registry.httpx, "Client", lambda **_: provider)
-            provider_patch.setattr(worker, "collect_public_evidence", lambda _: (None, []))
+            provider_patch.setattr(worker, "collect_public_evidence", empty_public_sources)
             model = Mock(side_effect=AssertionError("Open lookup must use the confirmed condition directly"))
             provider_patch.setattr(workflow.httpx, "post", model)
             trace = Mock()
-            execute_claim(queue, claim, {}, trace)
+            execute_claim(queue, claim, trace)
         model.assert_not_called()
         assert len(calls) == (2 if scenario == "outage" else 1)
         assert trace.create_run.called

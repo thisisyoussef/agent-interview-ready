@@ -14,7 +14,8 @@ from briefing.contracts import (
     Brief, Burden, CareClaim, CollectedPack, Evidence, Operation, OperationOutcome, RegistryResult,
     ResearchActivity, RunStage, SearchArgs,
 )
-from briefing.evidence import EmbeddingFailed, GuidelineIndex, approval_evidence, ollama_thread_options, ollama_url
+from briefing.evidence import approval_evidence, guideline_pack, ollama_thread_options, ollama_url
+from briefing.public_evidence import collect_public_evidence
 from briefing.registry import search_clinical_trials, study_evidence, study_searches
 from briefing.source_http import EmptySourceResponse, call_source
 from briefing.telemetry import LeaseExpired, span, trace_execution
@@ -109,10 +110,10 @@ def select_search(profile: ConditionProfile = PROFILES["asthma"]) -> tuple[Searc
         return default, "failed"
 
 
-def build_workflow(index: GuidelineIndex | None, saved: Callable[[], RegistryResult | None],
+def build_workflow(saved: Callable[[], RegistryResult | None],
                    persist: Callable[[str], bool], county_fips: str | None = None,
                    profile: ConditionProfile = PROFILES["asthma"], *,
-                   collect_public: Callable[[ConditionProfile], tuple[CollectedPack, list[Evidence]]] | None = None,
+                   collect_public: Callable[[ConditionProfile], tuple[CollectedPack, list[Evidence]]] = collect_public_evidence,
                    record_stage: Callable[[RunStage], bool] | None = None):
     scope = profile.scope
 
@@ -126,35 +127,15 @@ def build_workflow(index: GuidelineIndex | None, saved: Callable[[], RegistryRes
                 raise ValueError("Saved checkpoint scope does not match the queued briefing")
             return {}
         outcomes: dict[Operation, OperationOutcome] = {}
-        guideline = []
-        with span("retrieve_guidelines", inputs={"store": "qdrant_local", "index_configured": index is not None}) as output:
-            begin("guidelines")
-            try:
-                guideline = index.retrieve() if index is not None else []
-            except EmptySourceResponse:
-                outcomes.update(queryEmbedding="empty", guidelineSearch="skipped")
-            except EmbeddingFailed:
-                outcomes.update(queryEmbedding="failed", guidelineSearch="skipped")
-            except (KeyError, ValueError, RuntimeError, TypeError):
-                outcomes.update(queryEmbedding="available", guidelineSearch="failed")
-            else:
-                if index is None:
-                    outcomes.update(queryEmbedding="skipped", guidelineSearch="skipped")
-                else:
-                    outcomes.update(queryEmbedding="available", guidelineSearch="available" if guideline else "empty")
-            output.update(
-                status="ok" if outcomes["guidelineSearch"] in {"available", "empty"} or index is None else "failed",
-                embedding_outcome=outcomes["queryEmbedding"], search_outcome=outcomes["guidelineSearch"],
-                guideline_count=len(guideline),
-            )
-            if output["status"] == "failed":
-                output["error_code"] = (
-                    "index_query_failed" if outcomes["queryEmbedding"] == "available" else "embedding_unavailable"
-                )
+        begin("guidelines")
+        with span("collect_public_sources") as output:
+            pack, public_evidence = collect_public(profile)
+            source_outcomes = {provider: result.status for provider, result in pack.sources.items()}
+            outcomes.update(source_outcomes)
+            output.update(status="ok", source_outcomes=source_outcomes, evidence_count=len(public_evidence))
 
-        pack, public_evidence = collect_public(profile) if collect_public else (None, [])
-        if pack:
-            outcomes.update({provider: result.status for provider, result in pack.sources.items()})
+        # These dated summaries are attached by exact, eligible scope.
+        guideline = guideline_pack(scope.conditionId) if scope.evidencePackVersion else []
 
         with span("select_trial_tool", inputs={"offered_tool": TOOL}) as output:
             begin("prepare_trial_search")

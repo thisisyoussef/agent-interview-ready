@@ -236,8 +236,8 @@ def drug_labels(term: str, retrieved: datetime) -> list[Evidence]:
 
 def collect_public_evidence(profile: ConditionProfile) -> tuple[CollectedPack, list[Evidence]]:
     term = profile.scope.condition
-    if not profile.is_lookup and '"' not in profile.registry_query:
-        term = profile.registry_query
+    if not profile.is_lookup:
+        term = profile.registry_query if '"' not in profile.registry_query else term.partition(" (")[0]
     retrieved = datetime.now(timezone.utc)
     sources: dict[PackProvider, SourceCoverage] = {}
     evidence: list[Evidence] = []

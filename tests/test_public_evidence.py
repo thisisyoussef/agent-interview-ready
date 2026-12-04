@@ -18,7 +18,8 @@ NOW = datetime.now(timezone.utc)
 SET_ID = "d6b380e2-9974-47ac-8756-dd9fea3f20d2"
 
 
-def test_live_collection_creates_an_inspectable_pack_through_the_worker(monkeypatch, tmp_path):
+@pytest.mark.parametrize(("term", "legacy_checkpoint"), [(TERM, False), ("Asthma", False), ("Asthma", True)])
+def test_live_collection_creates_an_inspectable_pack_through_the_worker(monkeypatch, tmp_path, term, legacy_checkpoint):
     monkeypatch.setenv("BRIEFING_STATE_DIR", str(tmp_path))
     monkeypatch.setenv("BRIEFING_API_TOKEN", "test-token")
     monkeypatch.setenv("LANGSMITH_TRACING", "true")
@@ -29,10 +30,10 @@ def test_live_collection_creates_an_inspectable_pack_through_the_worker(monkeypa
         request = httpx.Request("GET", url, params=params)
         calls.append(request)
         if url == public_evidence.MEDLINEPLUS:
-            return httpx.Response(200, request=request, text="""
+            return httpx.Response(200, request=request, text=f"""
                 <nlmSearchResult><count>2</count><list><document><content name="healthTopic">
                 <health-topic id="90" title="Ovarian cysts" url="https://medlineplus.gov/cysts.html"/>
-                <health-topic id="91" title="Endometriosis" url="https://medlineplus.gov/endometriosis.html">
+                <health-topic id="91" title="{term}" url="https://medlineplus.gov/{term.lower()}.html">
                 <full-summary>&lt;p&gt;An educational overview.&lt;/p&gt;
                 &lt;h3&gt;What are the treatments?&lt;/h3&gt;&lt;p&gt;A published treatment overview.&lt;/p&gt;</full-summary>
                 </health-topic></content></document></list></nlmSearchResult>
@@ -42,28 +43,48 @@ def test_live_collection_creates_an_inspectable_pack_through_the_worker(monkeypa
         if url.endswith("esummary.fcgi"):
             return httpx.Response(200, request=request, json={"result": {
                 "uids": ["12345", "67890"],
-                "12345": {"title": "Endometriosis: guidance for clinical practice", "pubtype": ["Practice Guideline"], "pubdate": "2026 Jan"},
+                "12345": {"title": f"{term}: guidance for clinical practice", "pubtype": ["Practice Guideline"], "pubdate": "2026 Jan"},
                 "67890": {"title": "Unrelated guideline", "pubtype": ["Practice Guideline"], "pubdate": "2026 Jan"},
             }})
         return httpx.Response(200, request=request, json={"results": [{
-            "set_id": SET_ID, "effective_time": "20260201", "indications_and_usage": ["Example brand is indicated for endometriosis."],
+            "set_id": SET_ID, "effective_time": "20260201", "indications_and_usage": [f"Example brand is indicated for {term}."],
             "openfda": {"brand_name": ["Example brand"], "application_number": ["NDA999999"]},
         }]})
 
     monkeypatch.setattr(public_evidence.httpx, "get", get)
+    post = Mock(side_effect=AssertionError("Evidence discovery must use source APIs"))
+    monkeypatch.setattr(workflow.httpx, "post", post)
+    monkeypatch.setattr(workflow, "select_search", lambda profile: (
+        workflow.SearchArgs(condition=profile.registry_query, population="adult-inclusive"), "skipped",
+    ))
     monkeypatch.setattr(workflow, "search_clinical_trials", lambda *_: RegistryResult(trials=[], retrievedAt=NOW, mode="live"))
     with TestClient(app) as client:
-        scope = client.get("/conditions", params={"q": TERM}, headers=headers).json()["options"][0]["scope"]
-        queued = client.post("/runs", json={"conditionId": scope["conditionId"], "condition": TERM}, headers=headers)
-        assert queued.status_code == 202
+        scope = client.get("/conditions", params={"q": term}, headers=headers).json()["options"][0]["scope"]
+        request = {"conditionId": scope["conditionId"]}
+        if term == TERM:
+            request["condition"] = scope["condition"]
+        queued = client.post("/runs", json=request, headers=headers)
+        assert queued.status_code == 202, queued.text
         assert calls == []
         queue = RunQueue(tmp_path / "runs.sqlite")
         claim = queue.claim()
+        if legacy_checkpoint:
+            previous = workflow.Checkpoint(
+                guideline=[], registry=RegistryResult(trials=[], retrievedAt=NOW, mode="live"),
+                arguments=workflow.SearchArgs(condition="Asthma", population="adult-inclusive"),
+                selection="default", outcomes={"guidelineSearch": "empty"},
+            )
+            assert queue.save_checkpoint(claim, previous.model_dump_json())
+            with queue.connection() as db:
+                db.execute("UPDATE runs SET lease = 0")
+            claim = queue.claim()
         trace = Mock()
-        execute_claim(queue, claim, {}, trace)
+        execute_claim(queue, claim, trace)
         payload = client.get(queued.headers["Location"], headers=headers).json()["brief"]
         pack = payload["sections"]["collectedEvidence"]
-        assert len(calls) == 4
+        assert sorted(request.url.path.rsplit("/", 1)[-1] for request in calls) == [
+            "esearch.fcgi", "esummary.fcgi", "label.json", "query",
+        ]
         assert pack["sources"] == {
             "healthTopics": {"status": "available", "citationIds": ["medlineplus-91"]},
             "practiceLiterature": {"status": "available", "citationIds": ["pubmed-12345"]},
@@ -72,10 +93,14 @@ def test_live_collection_creates_an_inspectable_pack_through_the_worker(monkeypa
         assert payload["evidence"]["medlineplus-91"]["fields"][1]["label"] == "Treatment section excerpt"
         assert payload["evidence"]["pubmed-12345"]["sourceDate"] == "2026 Jan"
         assert payload["evidence"][f"label-{SET_ID}"]["url"].startswith("https://dailymed.nlm.nih.gov/")
-        assert payload["sections"]["standardOfCare"]["claims"] == []
-        assert payload["sections"]["regulatoryEvidence"] is None
+        assert bool(payload["sections"]["standardOfCare"]["claims"]) == (term == "Asthma")
+        assert bool(payload["sections"]["regulatoryEvidence"]) == (term == "Asthma")
+        assert set(payload["activity"]["outcomes"]).issuperset(pack["sources"])
+        assert not {"queryEmbedding", "guidelineSearch"} & payload["activity"]["outcomes"].keys()
+        post.assert_not_called()
         assert trace.create_run.called
-        assert TERM not in f"{trace.create_run.call_args_list} {trace.update_run.call_args_list}"
+        if term == TERM:
+            assert term not in f"{trace.create_run.call_args_list} {trace.update_run.call_args_list}"
         assert queue.read(claim.id).brief.collectedPack.model_dump(mode="json") == pack
 
         payload["evidence"].pop("pubmed-12345")

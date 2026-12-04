@@ -4,9 +4,9 @@ Build a working condition briefing for a health system strategy team, a single c
 
 - Read [PRODUCT.md](PRODUCT.md) before changing briefing scope, evidence rules, or user-facing behavior.
 - Read the [interview plan](docs/interview-plan.md) when implementing, rehearsing, or preparing the slide. Use the [README](README.md) for environment checks and startup guidance.
-- Use FastAPI and Pydantic at the API boundary, LangGraph for orchestration, Qdrant local mode for vector search, and React/Next.js for the web demo. Keep deployment local unless cloud deployment materially helps and credentials are ready.
+- Use FastAPI and Pydantic at the API boundary, LangGraph for orchestration, direct public source APIs for live research, and React/Next.js for the web demo. Keep deployment local unless cloud deployment materially helps and credentials are ready.
 - Use public, appropriately licensed evidence and synthetic demo inputs. Exclude patient records and identifying details from provider requests, logs, and memory. Keep `.env` local and redact secrets from all output.
-- Demonstrate a model-selected tool call with validated arguments and a result, guideline ingestion through cited retrieval, session memory across turns, a guardrail, and eval pass/fail evidence. Tie each capability to a visible analyst task.
+- Demonstrate a model-selected tool call with validated arguments and a result, cited results from public source API calls, session memory across turns, a guardrail, and eval pass/fail evidence. Tie each capability to a visible analyst task.
 - Verify the complete flow in the browser and check the slide in presentation view. Report automated checks, browser observations, and outstanding human rehearsal separately.
 
 ## Git and task sync

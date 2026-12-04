@@ -1,13 +1,11 @@
 import json
 from datetime import datetime, timezone
-from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from briefing import workflow
 from briefing.contracts import SearchArgs, Trial
-from briefing.evidence import GuidelineIndex
 
 
 ARGUMENTS = SearchArgs(condition="Asthma", population="adult-inclusive")
@@ -28,7 +26,7 @@ TRIAL = Trial(
         ("failed", "failed", "failed", "fallback", True),
     ],
 )
-def test_registry_calls_keep_independent_results(monkeypatch, phase3, phase2, version, pipeline, use_saved):
+def test_registry_calls_keep_independent_results(monkeypatch, phase3, phase2, version, pipeline, use_saved, empty_public_sources):
     def respond(request):
         if request.url.path.endswith("/version"):
             if version == "failed":
@@ -50,7 +48,7 @@ def test_registry_calls_keep_independent_results(monkeypatch, phase3, phase2, ve
             trials=[TRIAL], retrievedAt=datetime.now(timezone.utc), mode="live",
         ) if use_saved else None
 
-    brief = workflow.build_workflow(SimpleNamespace(retrieve=lambda: []), saved, lambda _: True).invoke({})["brief"]
+    brief = workflow.build_workflow(saved, lambda _: True, collect_public=empty_public_sources).invoke({})["brief"]
     assert brief.registry == pipeline
     assert brief.activity.outcomes["phase3Search"] == ("available" if phase3 == "match" else phase3)
     assert brief.activity.outcomes["phase2Search"] == ("available" if phase2 == "match" else phase2)
@@ -58,41 +56,6 @@ def test_registry_calls_keep_independent_results(monkeypatch, phase3, phase2, ve
     assert (TRIAL.id in brief.evidence) == (pipeline in {"partial", "fallback"})
     assert bool(brief.sections.organizationsInvolved.organizations) == (pipeline in {"partial", "fallback"})
     assert brief.approval.citationId in brief.evidence
-
-
-@pytest.mark.parametrize(
-    ("embed_payload", "query_fails", "embedding", "search", "care"),
-    [
-        ([], False, "empty", "skipped", "unavailable"),
-        (None, False, "failed", "skipped", "unavailable"),
-        ([[0.5]], True, "available", "failed", "unavailable"),
-        ([[0.5]], False, "available", "empty", "insufficient_evidence"),
-    ],
-)
-def test_guideline_coverage_is_distinct_from_call_failure(monkeypatch, embed_payload, query_fails, embedding, search, care):
-    def embed(url, **_):
-        request = httpx.Request("POST", url)
-        if embed_payload is None:
-            raise httpx.ReadTimeout("Synthetic timeout", request=request)
-        return httpx.Response(200, request=request, json={"embeddings": embed_payload})
-
-    def query(*_, **__):
-        assert embedding == "available"
-        if query_fails:
-            raise ValueError("Synthetic index failure")
-        return SimpleNamespace(points=[])
-
-    monkeypatch.setattr("briefing.evidence.httpx.post", embed)
-    monkeypatch.setattr(workflow, "select_search", lambda _profile: (ARGUMENTS, "empty"))
-    monkeypatch.setattr(workflow, "search_clinical_trials", lambda _arguments, _profile: workflow.RegistryResult(
-        trials=[TRIAL], retrievedAt=datetime.now(timezone.utc), mode="live",
-    ))
-    graph = workflow.build_workflow(GuidelineIndex(SimpleNamespace(query_points=query)), lambda: None, lambda _: True)
-    brief = graph.invoke({})["brief"]
-    assert brief.sections.standardOfCare.status == care
-    assert brief.activity.outcomes["queryEmbedding"] == embedding
-    assert brief.activity.outcomes["guidelineSearch"] == search
-    assert TRIAL.id in brief.evidence
 
 
 @pytest.mark.parametrize(

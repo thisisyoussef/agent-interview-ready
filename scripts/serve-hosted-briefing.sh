@@ -5,8 +5,7 @@ set -euo pipefail
 : "${BRIEFING_STATE_DIR:=/data/briefing}"
 : "${OLLAMA_MODELS:=/data/models}"
 : "${BRIEFING_TOOL_MODEL:=qwen3:4b}"
-: "${BRIEFING_EMBEDDING_MODEL:=nomic-embed-text}"
-export BRIEFING_STATE_DIR OLLAMA_MODELS BRIEFING_TOOL_MODEL BRIEFING_EMBEDDING_MODEL
+export BRIEFING_STATE_DIR OLLAMA_MODELS BRIEFING_TOOL_MODEL
 export OLLAMA_HOST=127.0.0.1:11434 OLLAMA_URL=http://127.0.0.1:11434
 export OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_NUM_PARALLEL=1 OLLAMA_KEEP_ALIVE=30s
 export OLLAMA_NO_CLOUD=1
@@ -33,13 +32,10 @@ for ((attempt = 0; attempt < 30; attempt++)); do
   sleep 1
 done
 ollama list >/dev/null
-for model in "$BRIEFING_EMBEDDING_MODEL" "$BRIEFING_TOOL_MODEL"; do
-  if ! ollama show "$model" >/dev/null 2>&1; then
-    ollama pull "$model"
-  fi
-done
+if ! ollama show "$BRIEFING_TOOL_MODEL" >/dev/null 2>&1; then
+  ollama pull "$BRIEFING_TOOL_MODEL"
+fi
 
-python -m briefing.worker --ingest-only
 python -m briefing.worker &
 children+=("$!")
 python -m uvicorn briefing.api:app --host 0.0.0.0 --port "${PORT:-8080}" --no-access-log &

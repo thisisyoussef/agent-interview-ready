@@ -66,7 +66,7 @@ P0 is required for the demo. P1 is next, P2 is later, and P3 is optional. This d
 #### SCREEN 5 — Coverage and recovery
 
 - An unmatched condition offers [Browse supported conditions] with a coverage label for each choice. Conditions with trial-only coverage can still generate a study and organization briefing.
-- A completed guideline search with no usable passages shows “Insufficient guideline evidence.” A failed retrieval path shows “Current care unavailable.” Research activity identifies the embedding or guideline search outcome.
+- Missing reviewed care summaries show a guideline coverage gap. Live source evidence lists MedlinePlus, PubMed, and openFDA references, including empty results and failed calls. Research activity shows per-provider API outcomes.
 - A completed trial search with zero eligible matches shows “No matching trials.” Offer [Clear phase filter] when a filter is active. If a phase search fails and the other returns studies, show “Trial results are incomplete,” identify the failed phase, and keep the returned studies and documented organization roles visible.
 - When a phase search fails and there are no usable live studies, show “Live trial evidence is unavailable.” Keep other supported sections readable and offer [Refresh briefing]. If verified saved records are available, also show “Showing saved records from {date}.”
 - For a county without a published estimate, show “No county estimate published.” When the CDC request fails, show “County estimate unavailable.” Research activity lists the outcome of each call, including model selection and registry processing metadata.
@@ -84,4 +84,4 @@ P0 is required for the demo. P1 is next, P2 is later, and P3 is optional. This d
 
 ## 5. Summary, P0 Scope, and Next Steps
 
-Ready for implementation — US-1.1, US-2.1, US-3.1, US-4.1, US-5.1. Confirm guideline sources before ingestion. Rehearse condition entry, citation review, and the Phase 3 follow-up, then show the guardrail and eval pass/fail results.
+Ready for implementation — US-1.1, US-2.1, US-3.1, US-4.1, US-5.1. Confirm guideline sources before publishing reviewed summaries. Rehearse condition entry, citation review, and the Phase 3 follow-up, then show the guardrail and eval pass/fail results.

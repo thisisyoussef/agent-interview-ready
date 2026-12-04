@@ -10,7 +10,6 @@ dependencies = [
   "langchain",
   "langchain-openai",
   "langchain-anthropic",
-  "qdrant-client",
   "langsmith",
   "python-dotenv",
   "httpx>=0.29.0",

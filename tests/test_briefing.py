@@ -151,13 +151,12 @@ def test_pre_stage_database_keeps_existing_runs(tmp_path):
     assert queue.read(run_id).stage == "guidelines"
 
 
-def test_workflow_reports_work_at_execution_boundaries_and_skips_saved_steps(monkeypatch):
+def test_workflow_reports_work_at_execution_boundaries_and_skips_saved_steps(monkeypatch, empty_public_sources):
     events = []
 
-    class Index:
-        def retrieve(self):
-            assert events[-1] == "guidelines"
-            return []
+    def collect_public(profile):
+        assert events[-1] == "guidelines"
+        return empty_public_sources(profile)
 
     def select(_profile):
         assert events[-1] == "prepare_trial_search"
@@ -180,7 +179,7 @@ def test_workflow_reports_work_at_execution_boundaries_and_skips_saved_steps(mon
     monkeypatch.setattr("briefing.workflow.select_search", select)
     monkeypatch.setattr("briefing.workflow.search_clinical_trials", search)
     monkeypatch.setattr("briefing.workflow.county_burden", lambda _fips, _measure: Burden(status="no_coverage"))
-    graph = build_workflow(Index(), lambda: None, persist, "26163", record_stage=report)
+    graph = build_workflow(lambda: None, persist, "26163", collect_public=collect_public, record_stage=report)
     graph.invoke({"checkpoint": None})
     assert events == ["guidelines", "prepare_trial_search", "trial_search", "community_burden", "validate_brief"]
     events.clear()
@@ -188,10 +187,8 @@ def test_workflow_reports_work_at_execution_boundaries_and_skips_saved_steps(mon
     assert events == ["validate_brief"]
 
 
-def test_missing_guidance_is_explicit_and_other_sections_survive(monkeypatch):
-    class MissingIndex:
-        def retrieve(self):
-            raise RuntimeError("index unavailable")
+def test_missing_guidance_is_explicit_and_other_sections_survive(monkeypatch, empty_public_sources):
+    monkeypatch.setattr("briefing.workflow.guideline_pack", lambda _: [])
 
     def search(_arguments, _profile):
         return RegistryResult(
@@ -202,8 +199,8 @@ def test_missing_guidance_is_explicit_and_other_sections_survive(monkeypatch):
     monkeypatch.setattr("briefing.workflow.select_search", lambda _profile: (
         SearchArgs(condition="Asthma", population="adult-inclusive"), "failed",
     ))
-    brief = build_workflow(MissingIndex(), lambda: None, lambda _: True).invoke({"checkpoint": None})["brief"]
-    assert brief.sections.standardOfCare.status == "unavailable"
+    brief = build_workflow(lambda: None, lambda _: True, collect_public=empty_public_sources).invoke({"checkpoint": None})["brief"]
+    assert brief.sections.standardOfCare.status == "insufficient_evidence"
     assert brief.sections.standardOfCare.claims == []
     assert brief.sections.emergingTreatments.status == "no_matches"
     assert brief.approval.citationId in brief.evidence

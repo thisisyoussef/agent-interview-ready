@@ -15,17 +15,7 @@ ARGUMENTS = SearchArgs(condition="Asthma", population="adult-inclusive")
 
 
 @pytest.fixture
-def index(monkeypatch):
-    class ReviewedGuidelines:
-        def retrieve(self):
-            return guideline_pack()
-
-    monkeypatch.setattr(workflow, "select_search", lambda _profile: (ARGUMENTS, "empty"))
-    return ReviewedGuidelines()
-
-
-@pytest.fixture
-def evidence_brief(index):
+def evidence_brief():
     phase2 = Trial(
         id="NCT90000001", name="BRF-02", population="Adults with asthma",
         phases=["2"], status="Recruiting", date=date(2026, 11, 30),
@@ -39,12 +29,12 @@ def evidence_brief(index):
         results="No results posted", locations="United States",
     )
     checkpoint = workflow.Checkpoint(
-        guideline=index.retrieve(),
+        guideline=guideline_pack(),
         registry=RegistryResult(trials=[phase2, phase3], retrievedAt=AS_OF, mode="saved"),
         arguments=ARGUMENTS,
         selection="default",
     )
-    return workflow.build_workflow(index, lambda: None, lambda _: True).invoke(
+    return workflow.build_workflow(lambda: None, lambda _: True).invoke(
         {"checkpoint": checkpoint}
     )["brief"]
 
@@ -123,7 +113,7 @@ def test_e06_organization_has_each_study_role_once(evidence_brief):
      pytest.param(True, "outage", "unavailable", id="outage")],
 )
 def test_e07_distinguishes_empty_search_from_failure(
-    index, monkeypatch, times_out, pipeline_status, organizations_status
+    empty_public_sources, monkeypatch, times_out, pipeline_status, organizations_status
 ):
     def search(_arguments, _profile):
         if times_out:
@@ -131,7 +121,8 @@ def test_e07_distinguishes_empty_search_from_failure(
         return RegistryResult(trials=[], retrievedAt=AS_OF, mode="live")
 
     monkeypatch.setattr(workflow, "search_clinical_trials", search)
-    brief = workflow.build_workflow(index, lambda: None, lambda _: True).invoke({})["brief"]
+    monkeypatch.setattr(workflow, "select_search", lambda _profile: (ARGUMENTS, "empty"))
+    brief = workflow.build_workflow(lambda: None, lambda _: True, collect_public=empty_public_sources).invoke({})["brief"]
     assert brief.sections.emergingTreatments.status == pipeline_status
     assert brief.sections.emergingTreatments.studies == []
     assert brief.sections.organizationsInvolved.status == organizations_status
