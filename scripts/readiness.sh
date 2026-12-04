@@ -12,4 +12,3 @@ if claude auth status 2>/dev/null | grep -q '"loggedIn": true'; then echo "Claud
 for key in OPENAI_API_KEY ANTHROPIC_API_KEY LANGSMITH_API_KEY; do
   if grep -Eq "^${key}=.+" .env 2>/dev/null; then echo "$key: present in .env"; else echo "$key: missing from .env"; fi
 done
-echo "Qdrant local mode: no API key or Docker required"

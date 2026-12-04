@@ -99,7 +99,8 @@ class SearchArgs(BaseModel):
 
 OperationOutcome = Literal["available", "empty", "failed", "skipped"]
 Operation = Literal[
-    "queryEmbedding", "guidelineSearch", "toolSelection", "phase3Search",
+    "queryEmbedding", "guidelineSearch",  # Historical activity on saved runs.
+    "toolSelection", "phase3Search",
     "phase2Search", "unphasedSearch", "conditionSearch", "registryVersion", "countyEstimate",
     "healthTopics", "practiceLiterature", "drugLabels",
 ]
@@ -233,13 +234,14 @@ class Brief(BaseModel):
         return Sections(
             standardOfCare=CareSection(
                 status="available" if claims else "insufficient_evidence"
-                if not has_guideline_coverage or guideline_outcome == "empty" else "unavailable",
+                if not has_guideline_coverage or guideline_outcome not in {"failed", "skipped"} else "unavailable",
                 claims=claims,
                 note=self.careNote or (
-                    "This brief covers selected guideline topics." if claims else
+                    "Dated guideline summaries reviewed for this briefing scope." if claims else
                     "Scopeleaf has no reviewed guideline summary for this condition and population." if not has_guideline_coverage else
-                    "The guideline search found insufficient evidence for a care summary." if guideline_outcome == "empty" else
-                    "Guideline retrieval couldn’t complete. Current care is unavailable for this run."
+                    "The guideline lookup was unavailable when this brief was created."
+                    if guideline_outcome in {"failed", "skipped"} else
+                    "No reviewed guideline summaries are available for this run."
                 ),
             ),
             emergingTreatments=PipelineSection(status=self.registry, scope=trial_scope, studies=self.trials),

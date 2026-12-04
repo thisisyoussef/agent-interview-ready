@@ -53,13 +53,13 @@ One on-screen brief per run. The header shows **Adult asthma**, the briefing dat
 
 ## 9. AI Capabilities and Hard Constraints
 
-**Stated.** The model selects the read-only trial search. The app validates arguments and exposes the tool name, validated arguments, evidence mode, and result summary. Synthesis uses retrieved guideline context and validated research results.
+**Stated.** The model selects the read-only trial search. The app validates arguments and exposes the tool name, validated arguments, evidence mode, and result summary. Briefing assembly uses dated reviewed guideline context and validated live API results.
 
 Citations that cannot be resolved against the run’s evidence, unsupported U.S. approval or efficacy claims, and incorrect sponsor or collaborator roles are defects. Personal diagnosis, dosing, and treatment selection requests receive a population-level redirect before research tools run. Use synthetic demo inputs and keep patient details out of provider requests, logs, and session memory.
 
 ## 10. Supply Model
 
-**Stated.** Use dated public guideline context, ClinicalTrials.gov study records, and Drugs@FDA when making a U.S. approval claim. Confirm guideline edition, population, and reuse terms before ingestion. Use permitted excerpts or accurately attributed summaries. [Briefing evidence rules](PRODUCT.md#briefing-contract)
+**Stated.** Use dated public guideline context, ClinicalTrials.gov study records, and Drugs@FDA when making a U.S. approval claim. Confirm guideline edition, population, and reuse terms before publishing reviewed summaries. Use permitted excerpts or accurately attributed summaries. [Briefing evidence rules](PRODUCT.md#briefing-contract)
 
 ## 11. Admin and Operations
 
@@ -67,7 +67,7 @@ The demo operator verifies evidence mode, runs the pass/fail evals, and starts a
 
 ## 12. Technical Architecture
 
-**Stated.** Next.js renders the brief. FastAPI and Pydantic validate requests and responses. LangGraph runs the bounded research flow. Local Qdrant supplies guideline retrieval. The app owns citation validation and stores only normalized scope and filters per session.
+**Stated.** Next.js renders the brief. FastAPI and Pydantic validate requests and responses. LangGraph runs the bounded research flow. The worker calls MedlinePlus, PubMed, openFDA, and ClinicalTrials.gov directly. The app owns citation validation and stores only normalized scope and filters per session.
 
 ## 13. Success Metrics
 
@@ -88,7 +88,7 @@ The demo operator verifies evidence mode, runs the pass/fail evals, and starts a
 
 | Decision | Status | What it blocks | Evidence needed |
 | --- | --- | --- | --- |
-| Exact guideline editions and passages | Open until sources are checked | Final ingestion and care claim verification | Applicable editions, reuse terms, and supporting passages |
+| Exact guideline editions and passages | Open until sources are checked | Reviewed summary publication and care claim verification | Applicable editions, reuse terms, and supporting passages |
 
 ### Omitted sections
 

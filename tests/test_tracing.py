@@ -19,7 +19,7 @@ def trace_client(monkeypatch):
     return client
 
 
-def test_workflow_trace_records_attempts_without_payloads(trace_client, monkeypatch):
+def test_workflow_trace_records_attempts_without_payloads(trace_client, monkeypatch, empty_public_sources):
     secret = "private-provider-text-and-user-input"
     county = "12345"
     request = httpx.Request("GET", f"https://example.test/{secret}?fips={county}")
@@ -31,8 +31,6 @@ def test_workflow_trace_records_attempts_without_payloads(trace_client, monkeypa
             "high_confidence_limit": "14", "data_value_unit": "%",
         }]),
     ])
-    index = Mock()
-    index.retrieve.return_value = guideline_pack()
     monkeypatch.setattr(burden.httpx, "get", lambda *args, **kwargs: next(responses))
     monkeypatch.setattr(workflow, "select_search", lambda _profile: (
         workflow.SearchArgs(condition="Asthma", population="adult-inclusive"), "empty",
@@ -41,13 +39,13 @@ def test_workflow_trace_records_attempts_without_payloads(trace_client, monkeypa
         trials=[], retrievedAt="2026-12-03T00:00:00Z", mode="live",
     ))
 
-    graph = workflow.build_workflow(index, lambda: None, lambda _: True, county)
+    graph = workflow.build_workflow(lambda: None, lambda _: True, county, collect_public=empty_public_sources)
     brief = workflow.invoke_workflow(graph, None, trace_client)
     assert brief.burden.location == f"{secret}, MI"
     starts = [call.kwargs for call in trace_client.create_run.call_args_list]
     finishes = {call.kwargs["run_id"]: call.kwargs for call in trace_client.update_run.call_args_list}
     assert [start["name"] for start in starts] == [
-        "briefing.workflow", "collect_evidence", "retrieve_guidelines", "select_trial_tool", "search_trials",
+        "briefing.workflow", "collect_evidence", "collect_public_sources", "select_trial_tool", "search_trials",
         "retrieve_county_burden", "cdc.places", "cdc.places", "save_checkpoint", "validate_brief",
     ]
     root, collect, _, selection, _, county_stage, first, second, _, validation = starts
@@ -91,7 +89,7 @@ def test_trace_sink_failure_keeps_graph_available(trace_client):
         arguments=workflow.SearchArgs(condition="Asthma", population="adult-inclusive"),
         selection="default",
     )
-    graph = workflow.build_workflow(Mock(), lambda: None, lambda _: True)
+    graph = workflow.build_workflow(lambda: None, lambda _: True)
     assert workflow.invoke_workflow(graph, checkpoint, trace_client).registry == "no_matches"
 
 
@@ -117,7 +115,7 @@ def test_failed_registry_version_does_not_repeat_study_search(monkeypatch):
 
 
 @pytest.mark.parametrize("phase2_recovers", [True, False])
-def test_phase_retries_and_traces_remain_independent(trace_client, monkeypatch, phase2_recovers):
+def test_phase_retries_and_traces_remain_independent(trace_client, monkeypatch, phase2_recovers, empty_public_sources):
     attempts = {"PHASE3": 0, "PHASE2": 0, "version": 0}
 
     def handle(request):
@@ -144,7 +142,7 @@ def test_phase_retries_and_traces_remain_independent(trace_client, monkeypatch, 
     monkeypatch.setattr(workflow, "select_search", lambda _profile: (
         workflow.SearchArgs(condition="Asthma", population="adult-inclusive"), "available",
     ))
-    graph = workflow.build_workflow(Mock(retrieve=guideline_pack), lambda: None, lambda _: True)
+    graph = workflow.build_workflow(lambda: None, lambda _: True, collect_public=empty_public_sources)
     brief = workflow.invoke_workflow(graph, None, trace_client)
 
     assert attempts == {"PHASE3": 1, "PHASE2": 2, "version": 1}
@@ -184,12 +182,13 @@ def test_phase_retries_and_traces_remain_independent(trace_client, monkeypatch, 
     ],
 )
 def test_worker_traces_checkpoint_validation_and_publication(
-    tmp_path, trace_client, monkeypatch, case, expected_root, failed_span, expected_error,
+    tmp_path, trace_client, monkeypatch, case, expected_root, failed_span, expected_error, empty_public_sources,
 ):
     queue = RunQueue(tmp_path / "runs.sqlite")
     queued = queue.enqueue()
     claim = queue.claim()
     checkpoint = workflow.Checkpoint(
+        collectedPack=empty_public_sources(None)[0],
         guideline=guideline_pack(),
         registry=workflow.RegistryResult(trials=[], retrievedAt="2026-12-03T00:00:00Z", mode="live"),
         arguments=workflow.SearchArgs(condition="Asthma", population="adult-inclusive"),
@@ -210,7 +209,7 @@ def test_worker_traces_checkpoint_validation_and_publication(
         approval.citationId = "private invalid citation"
         monkeypatch.setattr(workflow, "approval_evidence", lambda *_: (approval, fda))
 
-    execute_claim(queue, claim, {"asthma": Mock()}, trace_client)
+    execute_claim(queue, claim, trace_client)
     starts = {call.kwargs["name"]: call.kwargs for call in trace_client.create_run.call_args_list}
     finishes = {call.kwargs["run_id"]: call.kwargs for call in trace_client.update_run.call_args_list}
     root = starts["briefing.worker_run"]
@@ -220,7 +219,7 @@ def test_worker_traces_checkpoint_validation_and_publication(
     if case != "invalid_checkpoint":
         assert starts["briefing.workflow"]["parent_run_id"] == root["id"]
         assert finishes[starts["collect_evidence"]["id"]]["outputs"]["reused_checkpoint"] is True
-        assert "retrieve_guidelines" not in starts
+        assert "collect_public_sources" not in starts
     if failed_span:
         assert finishes[starts[failed_span]["id"]]["error"] == expected_error
     assert queue.read(queued.id).status == ("running" if case == "lost_publication_lease" else expected_root)

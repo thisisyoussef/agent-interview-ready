@@ -24,8 +24,8 @@ const quickFillGroups = [
 ];
 
 const researchLabels: Record<ResearchOperation, string> = {
-  queryEmbedding: "Ollama · Guideline query embedding",
-  guidelineSearch: "Qdrant · Guideline search",
+  queryEmbedding: "Previous run · Guideline embedding",
+  guidelineSearch: "Previous run · Guideline lookup",
   toolSelection: "Ollama · Trial tool selection",
   phase3Search: "ClinicalTrials.gov · Phase 3 search",
   phase2Search: "ClinicalTrials.gov · Phase 2 search",
@@ -133,6 +133,7 @@ export function BriefingWorkspace({ showScenarios, hostedDemo }: { showScenarios
   const outcomes = brief?.activity?.outcomes;
   const collectedPack = brief?.collectedPack;
   const healthTopic = collectedPack?.sources.healthTopics.citationIds[0];
+  const literature = collectedPack?.sources.practiceLiterature.citationIds.length;
   const hasCallIssue = Object.values(outcomes ?? {}).includes("failed") || outcomes?.queryEmbedding === "empty";
   const failedPhases = ([
     ["phase3Search", "Phase 3"], ["phase2Search", "Phase 2"], ["unphasedSearch", "studies without a phase"],
@@ -482,7 +483,8 @@ export function BriefingWorkspace({ showScenarios, hostedDemo }: { showScenarios
                     </> : <Notice tone={brief.careStatus === "unavailable" ? "error" : "neutral"}>
                       <strong>{brief.scope.evidencePackVersion === null ? "Guideline coverage gap" : brief.careStatus === "insufficient_evidence" ? "Insufficient guideline evidence" : "Current care unavailable"}</strong>
                       <p>{brief.careNote ?? "Guideline evidence is unavailable for this run."}</p>
-                      {healthTopic && citation(healthTopic, "View MedlinePlus overview")}
+                      {healthTopic && citation(healthTopic, "View live MedlinePlus overview")}
+                      {!!literature && <p><a href="#collected-evidence-heading">Browse live guideline and review references</a></p>}
                     </Notice>}
                     {brief.care && <p className="supporting gap-note">{brief.careNote ?? "The guideline covers selected topics."} Local treatment patterns are outside scope.</p>}
                     {brief.additionalCare && brief.additionalCare.length > 0 && <details className="care-details">
@@ -506,7 +508,7 @@ export function BriefingWorkspace({ showScenarios, hostedDemo }: { showScenarios
 
               {collectedPack && <section className="surface detail-section" aria-labelledby="collected-evidence-heading">
                 <div className="section-heading"><span className="icon-tile"><BookOpen size={18} aria-hidden="true" /></span><div>
-                  <h2 id="collected-evidence-heading">Collected evidence pack</h2>
+                  <h2 id="collected-evidence-heading">Live source evidence</h2>
                   <p className="supporting">Collected <time dateTime={collectedPack.collectedAt}>{displayTimestamp(collectedPack.collectedAt)}</time></p>
                 </div></div>
                 <div className="organization-list">
@@ -598,7 +600,7 @@ export function BriefingWorkspace({ showScenarios, hostedDemo }: { showScenarios
                 <div className="section-heading"><span className="icon-tile"><BookOpen size={18} aria-hidden="true" /></span><h2 id="regulatory-heading">U.S. regulatory evidence</h2></div>
                 {brief.approval ? <>
                   <p>{brief.approval.text}</p>
-                  {citation(brief.approval.citationId, "View FDA evidence")}
+                  {citation(brief.approval.citationId, "View reviewed FDA record")}
                 </> : <p className="supporting">This brief has no verified U.S. approval evidence in scope.</p>}
               </section>
 

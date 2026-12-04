@@ -1,14 +1,11 @@
-import argparse
 import logging
 import time
 
 from dotenv import load_dotenv
 from langsmith import Client
-from qdrant_client import QdrantClient
 
-from briefing.conditions import PROFILES, profile_for_scope, scope_visible
+from briefing.conditions import profile_for_scope, scope_visible
 from briefing.contracts import Brief
-from briefing.evidence import GuidelineIndex
 from briefing.public_evidence import collect_public_evidence
 from briefing.queue import Claim, RunQueue, state_dir
 from briefing.telemetry import LeaseExpired, active_trace_id, span, trace_client, trace_execution
@@ -30,7 +27,7 @@ def publish_run(queue: RunQueue, claim: Claim, brief: Brief | None) -> bool:
         return persisted
 
 
-def execute_claim(queue: RunQueue, claim: Claim, indexes: dict[str, GuidelineIndex], langsmith: Client | None) -> None:
+def execute_claim(queue: RunQueue, claim: Claim, langsmith: Client | None) -> None:
     profile = profile_for_scope(claim.scope) if scope_visible(claim.scope) else None
     with trace_execution("briefing.worker_run", langsmith, inputs={
         "trace_schema_version": 2,
@@ -58,9 +55,12 @@ def execute_claim(queue: RunQueue, claim: Claim, indexes: dict[str, GuidelineInd
                         loaded.update(status="failed", error_code="invalid_checkpoint")
                         failure_code = "invalid_checkpoint"
                         raise
-                    loaded.update(status="ok", restored=True)
+                    # Previous workers could checkpoint results from the vector index.
+                    # A reclaimed run using that path collects fresh API evidence.
+                    if checkpoint.collectedPack is None or "guidelineSearch" in checkpoint.outcomes:
+                        checkpoint = None
+                    loaded.update(status="ok", restored=checkpoint is not None)
             graph = build_workflow(
-                indexes.get(profile.scope.conditionId) if profile.scope.evidencePackVersion else None,
                 lambda: queue.latest_live_registry(claim.scope),
                 lambda value: queue.save_checkpoint(claim, value), claim.county_fips, profile,
                 collect_public=collect_public_evidence,
@@ -95,9 +95,6 @@ def execute_claim(queue: RunQueue, claim: Claim, indexes: dict[str, GuidelineInd
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Install the guideline pack or serve the durable queue")
-    parser.add_argument("--ingest-only", action="store_true")
-    args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
@@ -105,27 +102,7 @@ def main():
     langsmith = trace_client()
     directory = state_dir()
     directory.mkdir(parents=True, exist_ok=True)
-    index_client = QdrantClient(path=str(directory / "qdrant"))
     try:
-        indexes = {
-            condition_id: GuidelineIndex(index_client, profile.scope)
-            for condition_id, profile in PROFILES.items()
-            if profile.scope.evidencePackVersion and scope_visible(profile.scope)
-        }
-        for condition_id, index in indexes.items():
-            try:
-                with trace_execution("briefing.ingest_guidelines", langsmith, inputs={
-                    "condition_id": condition_id, "collection": index.collection, "pack_count": len(index.pack),
-                }) as output:
-                    mode = index.ingest()
-                    output.update(status="ok", index_mode=mode, guideline_count=len(index.pack))
-                logger.info("Guideline pack installed: %s", index.collection)
-            except Exception as error:
-                if args.ingest_only:
-                    raise
-                logger.warning("Guideline pack setup unavailable for %s (%s)", condition_id, type(error).__name__)
-        if args.ingest_only:
-            return
         queue = RunQueue(directory / "runs.sqlite")
         logger.info("Briefing worker ready")
         while True:
@@ -133,9 +110,8 @@ def main():
             if claim is None:
                 time.sleep(0.4)
                 continue
-            execute_claim(queue, claim, indexes, langsmith)
+            execute_claim(queue, claim, langsmith)
     finally:
-        index_client.close()
         if langsmith is not None:
             langsmith.flush(timeout=5)
 
