@@ -12,12 +12,12 @@ from briefing.conditions import PROFILES, ConditionProfile
 from briefing.contracts import (
     ASTHMA_SCOPE, ConditionScope,
     Brief, Burden, CareClaim, CollectedPack, Evidence, Operation, OperationOutcome, RegistryResult,
-    ResearchActivity, RunStage, SearchArgs,
+    ResearchActivity, RunStage, SearchArgs, SourceCall, SourceRequest, SourceResult,
 )
 from briefing.evidence import approval_evidence, guideline_pack, ollama_thread_options, ollama_url
 from briefing.public_evidence import collect_public_evidence
 from briefing.registry import search_clinical_trials, study_evidence, study_searches
-from briefing.source_http import EmptySourceResponse, call_source
+from briefing.source_http import EmptySourceResponse, call_source, capture_source_calls
 from briefing.telemetry import LeaseExpired, span, trace_execution
 
 TOOL = "search_clinical_trials"
@@ -34,6 +34,7 @@ class Checkpoint(BaseModel):
     selection: Literal["model", "default"]
     burden: Burden = Burden(status="not_requested")
     outcomes: dict[Operation, OperationOutcome] = Field(default_factory=dict)
+    calls: list[SourceCall] = Field(default_factory=list)
 
 
 class State(TypedDict, total=False):
@@ -75,14 +76,17 @@ def select_search(profile: ConditionProfile = PROFILES["asthma"]) -> tuple[Searc
         return decision.arguments, usage
 
     try:
-        # A structured decision keeps this routing step within a small generation budget.
+        parameters = {
+            "model": model,
+            "stream": False,
+            "think": False,
+            "options": {"temperature": 0, "num_predict": 96, "num_ctx": 2048, **ollama_thread_options()},
+        }
+        # Only generation settings and the validated decision belong in the briefing.
         (selected, _usage) = call_source(
             "ollama.chat",
             lambda: httpx.post(f"{ollama_url()}/api/chat", timeout=timeout, json={
-                "model": model,
-                "stream": False,
-                "think": False,
-                "options": {"temperature": 0, "num_predict": 96, "num_ctx": 2048, **ollama_thread_options()},
+                **parameters,
                 "format": schema,
                 "messages": [
                     {"role": "system", "content":
@@ -96,6 +100,12 @@ def select_search(profile: ConditionProfile = PROFILES["asthma"]) -> tuple[Searc
             }),
             decode,
             timeout_seconds=timeout,
+            details=SourceRequest(method="POST", endpoint="/api/chat", parameters=parameters),
+            inspect=lambda result: SourceResult(values={
+                "tool": TOOL if result[0] is not None else "no_tool",
+                "arguments": result[0].model_dump() if result[0] is not None else None,
+                **result[1],
+            }),
             inputs={"model": model, "tool": TOOL},
             summarize=lambda result: {
                 "decision": "selected" if result[0] is not None else "abstained",
@@ -121,7 +131,7 @@ def build_workflow(saved: Callable[[], RegistryResult | None],
         if record_stage is not None and not record_stage(stage):
             raise LeaseExpired("Run lease expired before the next stage")
 
-    def collect(state: State):
+    def collect(state: State, calls: list[SourceCall]):
         if checkpoint := state.get("checkpoint"):
             if checkpoint.scope != scope:
                 raise ValueError("Saved checkpoint scope does not match the queued briefing")
@@ -191,7 +201,7 @@ def build_workflow(saved: Callable[[], RegistryResult | None],
             scope=scope, guideline=guideline, registry=registry, arguments=arguments,
             collectedPack=pack, publicEvidence=public_evidence,
             selection=selection,
-            burden=burden, outcomes=outcomes,
+            burden=burden, outcomes=outcomes, calls=calls,
         )
         with span("save_checkpoint", inputs={"registry_mode": registry.mode}) as output:
             if not persist(checkpoint.model_dump_json()):
@@ -237,7 +247,7 @@ def build_workflow(saved: Callable[[], RegistryResult | None],
             activity=ResearchActivity(
                 tool=TOOL, selection=checkpoint.selection, arguments=checkpoint.arguments,
                 candidates=registry.candidates, registryProcessedAt=registry.registryProcessedAt,
-                outcomes=checkpoint.outcomes,
+                outcomes=checkpoint.outcomes, calls=checkpoint.calls,
             ),
         )}
 
@@ -246,7 +256,8 @@ def build_workflow(saved: Callable[[], RegistryResult | None],
             "checkpoint_present": state.get("checkpoint") is not None,
             "county_requested": bool(county_fips),
         }) as output:
-            updates = collect(state)
+            with capture_source_calls() as calls:
+                updates = collect(state, calls)
             checkpoint = updates.get("checkpoint") or state["checkpoint"]
             output.update(
                 status="ok", reused_checkpoint=not updates, tool_selection=checkpoint.selection,

@@ -2,7 +2,7 @@ from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, computed_field, model_validator
 
 LOOKUP_POLICY = "adult-registry-lookup-1"
 COLLECTED_SOURCE_KINDS = {
@@ -135,6 +135,27 @@ class RegistryResult(BaseModel):
     outcomes: dict[Operation, OperationOutcome] = Field(default_factory=dict)
 
 
+class SourceRequest(BaseModel):
+    method: Literal["GET", "POST"]
+    endpoint: str
+    parameters: dict[str, JsonValue]
+
+
+class SourceResult(BaseModel):
+    values: dict[str, JsonValue] = Field(default_factory=dict)
+    citationIds: list[str] = Field(default_factory=list)
+
+
+class SourceCall(BaseModel):
+    operation: str
+    request: SourceRequest
+    attempt: int
+    httpStatus: int | None = None
+    errorCode: str | None = None
+    willRetry: bool = False
+    result: SourceResult | None = None
+
+
 class ResearchActivity(BaseModel):
     tool: Literal["search_clinical_trials"]
     selection: Literal["model", "default"]
@@ -142,6 +163,7 @@ class ResearchActivity(BaseModel):
     candidates: int
     registryProcessedAt: str | None
     outcomes: dict[Operation, OperationOutcome] = Field(default_factory=dict)
+    calls: list[SourceCall] = Field(default_factory=list)
 
 
 class Burden(BaseModel):
@@ -278,6 +300,11 @@ class Brief(BaseModel):
             for provider, result in self.collectedPack.sources.items():
                 for evidence_id in result.citationIds:
                     require(evidence_id, COLLECTED_SOURCE_KINDS[provider])
+        for call in self.activity.calls:
+            if call.result:
+                for evidence_id in call.result.citationIds:
+                    if evidence_id not in self.evidence or self.evidence[evidence_id].id != evidence_id:
+                        raise ValueError(f"Missing call evidence for {evidence_id}")
         return self
 
 

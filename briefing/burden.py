@@ -4,8 +4,8 @@ from datetime import datetime, timezone
 
 import httpx
 
-from briefing.contracts import Burden, Evidence, EvidenceField
-from briefing.source_http import call_source
+from briefing.contracts import Burden, Evidence, EvidenceField, SourceResult
+from briefing.source_http import get_source
 
 DATASET = "https://data.cdc.gov/resource/swc5-untb.json"
 SOURCE = "https://data.cdc.gov/500-Cities-Places/PLACES-Local-Data-for-Better-Health-County-Data-20/swc5-untb/data"
@@ -21,12 +21,13 @@ def county_burden(fips: str | None, measure: str | None = "CASTHMA") -> Burden:
         return Burden(status="no_coverage", fips=fips, reason="No county measure is configured for this condition.")
     timeout = 8
     try:
-        return call_source(
-            "cdc.places",
-            lambda: httpx.get(DATASET, timeout=timeout, params={
-                "locationid": fips, "measureid": measure, "datavaluetypeid": "CrdPrv", "$limit": 2,
-            }),
-            lambda response: decode_burden(response, fips, measure),
+        return get_source(
+            "cdc.places", DATASET, lambda response: decode_burden(response, fips, measure),
+            params={"locationid": fips, "measureid": measure, "datavaluetypeid": "CrdPrv", "$limit": 2},
+            inspect=lambda result: SourceResult(
+                values=result.model_dump(mode="json", exclude={"evidence", "reason"}, exclude_none=True),
+                citationIds=[result.evidence.id] if result.evidence else [],
+            ),
             timeout_seconds=timeout,
             inputs={"dataset": "swc5-untb", "measure": measure, "estimate_type": "CrdPrv"},
             summarize=lambda result: {"estimate_status": result.status},

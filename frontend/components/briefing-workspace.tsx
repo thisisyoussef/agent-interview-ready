@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type Reac
 import { ArrowRight, BookOpen, Building2, CalendarDays, ChevronDown, ChevronRight, CircleAlert, FileText, FlaskConical, Globe2, MapPin, MessageSquare, Plus, Search, ShieldCheck, Users, X } from "lucide-react";
 import { generateAdultAsthmaBrief } from "../app/actions";
 import { BriefingRequestError, findCondition, readBriefing, startBriefing } from "../lib/briefing-client";
-import { asthmaScope, displayDate, displayTimestamp, isPersonalRequest, isRegistryLookup, organizationsFor, readFollowUp, researchOperations, trialPhases, type Brief, type ConditionOption, type ConditionScope, type PackProvider, type ResearchOperation, type ResearchOutcome, type Scenario } from "../lib/briefing";
+import { asthmaScope, displayDate, displayTimestamp, isPersonalRequest, isRegistryLookup, organizationsFor, readFollowUp, researchOperations, trialPhases, type Brief, type ConditionOption, type ConditionScope, type PackProvider, type ResearchOperation, type ResearchOutcome, type Scenario, type SourceCall } from "../lib/briefing";
 import { BriefingMark, BriefingProgress, RunAnnouncement, RunFeedback, type RunActivity, type RunProblem } from "./briefing-progress";
 import { EvidencePanel } from "./evidence-panel";
 
@@ -131,6 +131,7 @@ export function BriefingWorkspace({ showScenarios, hostedDemo }: { showScenarios
   const snapshotVisible = brief?.registry === "saved" || brief?.registry === "fallback";
   const registryNeedsRetry = brief?.registry === "outage" || brief?.registry === "fallback" || brief?.registry === "partial";
   const outcomes = brief?.activity?.outcomes;
+  const sourceCalls = brief?.activity?.calls ?? [];
   const collectedPack = brief?.collectedPack;
   const healthTopic = collectedPack?.sources.healthTopics.citationIds[0];
   const literature = collectedPack?.sources.practiceLiterature.citationIds.length;
@@ -639,7 +640,7 @@ export function BriefingWorkspace({ showScenarios, hostedDemo }: { showScenarios
                   <div><dt>Result</dt><dd>{available ? brief.trials.length + " shortlist records" + (brief.activity ? " from " + brief.activity.candidates + " candidates" : "") : "Registry unavailable"}</dd></div>
                 </dl>
                 {outcomes && Object.keys(outcomes).length > 0 && <>
-                  <h3 className="activity-heading">Research calls</h3>
+                  <h3 className="activity-heading">Source outcomes</h3>
                   <dl className="evidence-fields">
                     {researchOperations.map(operation => {
                       const outcome = outcomes[operation];
@@ -652,6 +653,17 @@ export function BriefingWorkspace({ showScenarios, hostedDemo }: { showScenarios
                     {brief.approval && <div><dt>FDA · Regulatory evidence</dt><dd>Reviewed record used</dd></div>}
                   </dl>
                 </>}
+                {sourceCalls.length > 0 ? <>
+                  <h3 className="activity-heading">API calls</h3>
+                  <div className="source-calls">
+                    {sourceCalls.map(call => <ResearchCallDetails
+                      key={call.operation + "/" + call.attempt} call={call}
+                      showCitation={id => citation(id, brief.evidence[id].title)}
+                    />)}
+                  </div>
+                </> : brief.activity && <p className="supporting activity-heading">
+                  This run has no recorded request details. Generate a fresh briefing to inspect its API calls.
+                </p>}
                 <div className="activity-records">{brief.trials.map(trial => <span key={trial.id}>{citation(trial.id, trial.id, "record")}</span>)}</div>
               </details>
             </div>
@@ -661,6 +673,51 @@ export function BriefingWorkspace({ showScenarios, hostedDemo }: { showScenarios
       </main>
     </>
   );
+}
+
+const sourceCallLabels: Record<string, string> = {
+  "medlineplus.health_topics": "MedlinePlus · Health topics",
+  "pubmed.search": "PubMed · Search",
+  "pubmed.summaries": "PubMed · Record summaries",
+  "openfda.drug_labels": "openFDA · Drug labels",
+  "ollama.chat": "Ollama · Trial tool selection",
+  "clinicaltrials.studies.phase3": "ClinicalTrials.gov · Phase 3 search",
+  "clinicaltrials.studies.phase2": "ClinicalTrials.gov · Phase 2 search",
+  "clinicaltrials.studies.na": "ClinicalTrials.gov · Studies without a phase",
+  "clinicaltrials.studies.condition": "ClinicalTrials.gov · All-phase condition search",
+  "clinicaltrials.version": "ClinicalTrials.gov · Processing timestamp",
+  "cdc.places": "CDC PLACES · County estimate",
+};
+
+function ResearchCallDetails({ call, showCitation }: { call: SourceCall; showCitation: (id: string) => ReactNode }) {
+  const { method, endpoint, parameters } = call.request;
+  const status = call.httpStatus === null ? "No HTTP response" : `HTTP ${call.httpStatus}`;
+  return <details className="source-call">
+    <summary>
+      <span>{sourceCallLabels[call.operation] ?? call.operation}</span>
+      <span className={call.errorCode ? "call-failed source-call-status" : "source-call-status"}>
+        Attempt {call.attempt} · {status}{call.errorCode ? " · Failed" : ""}
+      </span>
+      <ChevronDown className="disclosure-icon" size={16} aria-hidden="true" />
+    </summary>
+    <div className="source-call-body">
+      <dl>
+        <div><dt>Endpoint</dt><dd><code>{method} {endpoint}</code></dd></div>
+        <div><dt>{method === "GET" ? "Query parameters" : "Request settings"}</dt><dd>
+          {Object.keys(parameters).length ? <pre>{JSON.stringify(parameters, null, 2)}</pre> : "None"}
+          {call.operation === "ollama.chat" && <p className="supporting">Shows generation settings. Prompt and schema are omitted.</p>}
+        </dd></div>
+        <div><dt>Captured response</dt><dd>
+          {call.result ? <pre>{JSON.stringify(call.result.values, null, 2)}</pre> : <p>
+            {call.errorCode?.replaceAll("_", " ") ?? "No result"}{call.willRetry ? " · Retried" : ""}
+          </p>}
+        </dd></div>
+      </dl>
+      {!!call.result?.citationIds.length && <div className="activity-records">
+        {call.result.citationIds.map(id => <span key={id}>{showCitation(id)}</span>)}
+      </div>}
+    </div>
+  </details>;
 }
 
 function Notice({ children, tone = "neutral" }: { children: ReactNode; tone?: "neutral" | "error" }) {

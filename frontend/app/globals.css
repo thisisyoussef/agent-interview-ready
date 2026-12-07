@@ -236,6 +236,17 @@ td time { white-space: nowrap; }
 .disclosure-icon { margin-left: auto; flex: 0 0 auto; }
 .activity dl, .activity-records { margin-top: 13px; }
 .activity-heading { margin-top: 14px; }
+.source-calls { display: grid; gap: 8px; margin-top: 10px; }
+.source-call { min-width: 0; border: 1px solid var(--line); border-radius: 10px; }
+.source-call > summary { flex-wrap: wrap; padding: 10px 12px; }
+.source-call[open] > summary { border-bottom: 1px solid var(--line); }
+.source-call[open] > summary .disclosure-icon { transform: rotate(180deg); }
+.source-call-status { margin-left: auto; font-size: 12px; color: var(--muted); }
+.source-call-status + .disclosure-icon { margin-left: 0; }
+.source-call-body { padding: 0 12px 12px; overflow-wrap: anywhere; }
+.source-call-body dl > div + div { margin-top: 10px; }
+.source-call-body dt { margin-bottom: 4px; font-weight: 700; }
+.source-call-body pre { margin: 0; padding: 8px; background: var(--lavender-soft); border-radius: 6px; white-space: pre-wrap; font-size: 12px; }
 .call-failed { color: var(--error); }
 .activity-records { display: flex; gap: 6px; flex-wrap: wrap; }
 .evidence-panel {

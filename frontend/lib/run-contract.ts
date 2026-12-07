@@ -89,6 +89,20 @@ const sectionContract = z.object({
     }),
   ]),
 });
+const sourceCall = z.object({
+  operation: z.string(),
+  request: z.object({
+    method: z.enum(["GET", "POST"]),
+    endpoint: z.string(),
+    parameters: z.record(z.string(), z.json()),
+  }),
+  attempt: z.number().int().positive(),
+  httpStatus: z.number().int().nullable(),
+  errorCode: z.string().nullable(),
+  willRetry: z.boolean(),
+  result: z.object({ values: z.record(z.string(), z.json()), citationIds: z.array(z.string()) }).nullable(),
+});
+
 const run = z.object({
   id: runId,
   status: z.enum(["queued", "running", "completed", "failed"]),
@@ -106,6 +120,7 @@ const run = z.object({
       arguments: z.object({ condition: z.string(), population: z.string() }),
       candidates: z.number(),
       registryProcessedAt: z.string().nullable(),
+      calls: z.array(sourceCall).optional(),
       outcomes: z.partialRecord(z.enum(researchOperations), z.enum(["available", "empty", "failed", "skipped"])).optional(),
     }),
   }).nullable(),
@@ -126,6 +141,11 @@ export function parseRun(payload: unknown): Run {
   function expectSource(sourceId: string, kind: z.infer<typeof source>["kind"]) {
     const item = evidence[sourceId];
     if (item?.id !== sourceId || item.kind !== kind) throw new Error("Briefing citation does not resolve");
+  }
+  for (const call of brief.activity.calls ?? []) {
+    for (const id of call.result?.citationIds ?? []) {
+      if (evidence[id]?.id !== id) throw new Error("Research call citation does not resolve");
+    }
   }
   for (const entry of standardOfCare.claims) expectSource(entry.citationId, "Guideline evidence");
   for (const study of emergingTreatments.studies) expectSource(study.id, "Study record evidence");
